@@ -1,8 +1,8 @@
 [
   {
-    "url": "https://github.com/nuriodaci/nrtv-cs3/releases/download/v1/NRTV.cs3",
+    "url": "https://github.com/nuriodaci/nrtv-cs3/releases/download/v2/NRTV.cs3",
     "status": 1,
-    "version": 1,
+    "version": 2,
     "apiVersion": 1,
     "name": "NRTV",
     "internalName": "NRTV",
@@ -16,7 +16,7 @@
       "Live"
     ],
     "iconUrl": null,
-    "fileSize": 36189,
-    "fileHash": "sha256-dd702f8aaaffc3d8f7ba4c1fb761be9ddbe1c3a56805317c7cbec19e35f0225c"
+    "fileSize": 37058,
+    "fileHash": "sha256-0ef97e7949c307739479b507a890af6e94ef57424f5fc51caa56ec61e0d1a63b"
   }
 ]

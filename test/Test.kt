@@ -76,7 +76,48 @@ private fun checkInterceptor() {
     println("PASS: interceptor leaves playlist/TS unchanged and routes PNG only")
 }
 
+/** Android's ICU regex rejects some patterns desktop Java accepts (e.g. a bare `}` or `]`).
+ *  Returns an error message or null. Conservative: requires every literal bracket/brace escaped. */
+private fun icuStrictError(p: String): String? {
+    var i = 0
+    var inClass = false
+    val quantifier = Regex("""\{\d+(,\d*)?\}""")
+    while (i < p.length) {
+        val c = p[i]
+        when {
+            c == '\\' -> i++ // skip escaped char
+            inClass && c == '[' -> return "kaçışsız '[' karakter sınıfı içinde (index $i)"
+            inClass && c == ']' -> inClass = false
+            c == '[' -> {
+                inClass = true
+                if (p.startsWith("[]", i) || p.startsWith("[^]", i)) return "boş/']' ile başlayan sınıf (index $i)"
+                if (p.startsWith("[^", i)) i++
+            }
+            !inClass && c == ']' -> return "kaçışsız ']' (index $i)"
+            !inClass && c == '{' -> {
+                val m = quantifier.find(p, i)
+                if (m == null || m.range.first != i) return "kaçışsız '{' (index $i)"
+                i = m.range.last
+            }
+            !inClass && c == '}' -> return "kaçışsız '}' (index $i)"
+        }
+        i++
+    }
+    return if (inClass) "kapanmamış karakter sınıfı" else null
+}
+
+private fun checkPatterns() {
+    for (r in Patterns.all) icuStrictError(r.pattern)?.let { error("Android regex hatası: ${r.pattern} -> $it") }
+    // Known-bad samples must be caught by the checker itself.
+    for (bad in listOf("""\{[^{}]*}""", """\[(.*?)]""", "a{b")) check(icuStrictError(bad) != null) { "denetim kaçırdı: $bad" }
+    // No regex may be defined outside Patterns (so every one is checked above).
+    val defined = File("src").listFiles { f -> f.extension == "kt" }!!.sumOf { Regex("""\bRegex\(""").findAll(it.readText()).count() }
+    check(defined == Patterns.all.size) { "src içinde Patterns dışında Regex var: $defined != ${Patterns.all.size}" }
+    println("PASS: ${Patterns.all.size} regex Android (ICU) kurallarına uygun")
+}
+
 fun main(args: Array<String>) = runBlocking {
+    checkPatterns()
     checkInterceptor()
     val fetch=Fixture()
     var clock=0L

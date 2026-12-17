@@ -65,9 +65,26 @@ class Web : Fetch {
     }
 }
 
+/** All regular expressions, kept Android(ICU)-safe: every literal { } [ ] is escaped.
+ *  test/Test.kt checks this list, because desktop Java accepts patterns Android rejects. */
+object Patterns {
+    val SPACE = Regex("\\s+")
+    val ID = Regex("[a-zA-Z0-9_\\-]{1,128}")
+    val CHANNELS = Regex("""(?s)\bchannels\s*=\s*\[(.*?)\]""")
+    val OBJECT = Regex("""\{[^\{\}]*\}""")
+    val FIELD = Regex("""["']?(title|url)["']?\s*:\s*["']([^"']+)["']""")
+    val DATA_SCRIPT = Regex("""(?i)script\d*\.js""")
+    val BASEURLS = Regex("""(?s)\bbaseurls\s*=\s*\[(.*?)\]""")
+    val QUOTED_HTTPS = Regex("""["'](https://[^"']+)["']""")
+    val SOURCE = Regex("""["']?source["']?\s*:\s*["'](https?://[^"']+)["']""")
+    val BASE64 = Regex("[a-zA-Z0-9+/]{40,}={0,2}")
+    val M3U8 = Regex("""https?://[^"'<>\s\\]+\.m3u8[^"'<>\s\\]*""")
+    val all = listOf(SPACE, ID, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8)
+}
+
 fun fold(s: String) = s.lowercase(Locale.ROOT).replace("\u0307", "").replace('ı','i')
     .replace('ş','s').replace('ç','c').replace('ğ','g').replace('ö','o').replace('ü','u')
-    .trim().replace(Regex("\\s+"), " ")
+    .trim().replace(Patterns.SPACE, " ")
 
 class Catalog(private val web: Fetch, private val now: () -> Long = System::nanoTime) {
     private class Cache {
@@ -76,7 +93,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
         var refreshAt = 0L
     }
     private val cache = Site.values().associateWith { Cache() }
-    private val idPattern = Regex("[a-zA-Z0-9_-]{1,128}")
+    private val idPattern = Patterns.ID
 
     suspend fun stations(site: Site, force: Boolean = false): List<Station> = withContext(Dispatchers.IO) {
         val slot = cache.getValue(site)
@@ -134,14 +151,14 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
     }
 
     private fun mahsunList(doc: Document, home: HttpUrl): List<Station> {
-        val channels = Regex("""(?s)\bchannels\s*=\s*\[(.*?)]""")
-        val items = Regex("""\{[^{}]*}""")
-        val fields = Regex("""["']?(title|url)["']?\s*:\s*["']([^"']+)["']""")
+        val channels = Patterns.CHANNELS
+        val items = Patterns.OBJECT
+        val fields = Patterns.FIELD
         for (tag in doc.select("script")) {
             val src = tag.attr("src")
             val js = if (src.isBlank()) tag.data() else {
                 val url = home.resolve(src) ?: continue
-                if (!url.encodedPath.substringAfterLast('/').matches(Regex("""(?i)script\d*\.js"""))) continue
+                if (!url.encodedPath.substringAfterLast('/').matches(Patterns.DATA_SCRIPT)) continue
                 try { web.get(url, home.root()).text() } catch (_: IOException) { continue }
             }
             val array = channels.find(js)?.groupValues?.get(1) ?: continue
@@ -170,8 +187,8 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
             Site.ARDASPOR -> listOf(ardaSource(ch))
             Site.MAHSUNSPORTS -> {
                 val player = web.get(ch.page, ch.origin).text()
-                val bases = Regex("""(?s)\bbaseurls\s*=\s*\[(.*?)]""").find(player)?.groupValues?.get(1).orEmpty()
-                Regex("""["'](https://[^"']+)["']""").findAll(bases).mapNotNull {
+                val bases = Patterns.BASEURLS.find(player)?.groupValues?.get(1).orEmpty()
+                Patterns.QUOTED_HTTPS.findAll(bases).mapNotNull {
                     (it.groupValues[1].trimEnd('/') + "/${ch.id}.m3u8").toHttpUrlOrNull()
                 }.toList()
             }
@@ -196,13 +213,13 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
             page = web.get(url, page.url)
         }
         val body = page.text()
-        val source = Regex("""["']?source["']?\s*:\s*["'](https?://[^"']+)["']""")
-        for (match in Regex("[a-zA-Z0-9+/]{40,}={0,2}").findAll(body)) {
+        val source = Patterns.SOURCE
+        for (match in Patterns.BASE64.findAll(body)) {
             val decoded = match.value.decodeBase64()?.utf8() ?: continue
             val url = source.find(decoded)?.groupValues?.get(1)?.toHttpUrlOrNull()
             if (url != null) return url
         }
-        return Regex("""https?://[^"'<>\s\\]+\.m3u8[^"'<>\s\\]*""").find(body)?.value?.toHttpUrlOrNull()
+        return Patterns.M3U8.find(body)?.value?.toHttpUrlOrNull()
             ?: throw IOException("Ardaspor yayın adresi bulunamadı")
     }
 }
