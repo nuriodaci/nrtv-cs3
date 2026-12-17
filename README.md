@@ -2,6 +2,16 @@
 
 CloudStream için canlı TV eklentisi.
 
-[NRTV.cs3 dosyasını indir](dist/NRTV.cs3?raw=true), cihazındaki `Cloudstream3/plugins/` klasörüne kopyala ve CloudStream’i yeniden başlat.
+## Kurulum
+
+CloudStream → **Ayarlar → Uzantılar → Depo ekle** bölümüne şu adresi yapıştır:
+
+```
+https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/repo.json
+```
+
+Ardından depo listesinden **NRTV** eklentisini indir.
+
+Elle kurmak istersen [son sürümden](https://github.com/nuriodaci/nrtv-cs3/releases/latest) `NRTV.cs3` dosyasını indirip cihazındaki `Cloudstream3/plugins/` klasörüne kopyala.
 
 [Kurulum ve bakım notları](docs/README.md)

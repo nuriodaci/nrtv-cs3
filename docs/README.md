@@ -4,7 +4,11 @@ Bu depo yalnızca standart Android CloudStream için NRTV eklentisini içerir. A
 
 ## Kurulum ve güncelleme
 
-1. [NRTV.cs3](../dist/NRTV.cs3?raw=true) dosyasını indir. Dosya adı `.zip` ile bitmemeli.
+**Depo ile (önerilen):** CloudStream → Ayarlar → Uzantılar → Depo ekle → `https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/repo.json`. Depodan **NRTV**'yi indir. Yeni sürüm yayınlandığında CloudStream güncellemeyi kendisi gösterir (depo bilgisi 15 dakika önbellekte tutulur).
+
+**Elle:**
+
+1. [Son sürümden](https://github.com/nuriodaci/nrtv-cs3/releases/latest) `NRTV.cs3` dosyasını indir. Dosya adı `.zip` ile bitmemeli.
 2. CloudStream’in dosyalara erişmesine izin ver. Dahili depolamada `Cloudstream3/plugins/` klasörünü oluştur.
 3. Dosyayı bu klasöre kopyala. Güncellerken eskisinin üzerine yaz; ikinci bir NRTV kopyası bırakma.
 4. CloudStream’i tamamen kapatıp aç. Kaynaklarda **NRTV**’yi seç. Gerekirse Türkçe dilini ve canlı TV türünü etkinleştir.
@@ -45,9 +49,14 @@ Derleme testlerden önce paketi yeniler. Hatalı bir testten sonra üretilen pak
 
 ## Sürüm hazırlama
 
-1. [Bakım rehberini](BAKIM.md) kullanarak değişikliği ve varsa yeni testi ekle.
-2. Yeni sürüm için [manifest.json](../manifest.json) içindeki sayısal `version` değerini artır. Giriş sınıfı Kotlin paket ve sınıf adıyla aynı kalmalı.
-3. Testleri ve paket kontrolünü çalıştır. Gerçek Android cihazda üç kategoriyi, aramayı ve kanal değiştirmeyi dene.
-4. `git status --short` ve `git diff --stat` ile değişiklikleri incele. Manifest ile derlenmiş paketi birlikte kaydet. Test verilerini ve ağ kayıtlarını yayımlama.
+CloudStream depo adresi `repo.json` → `plugins.json` → GitHub release dosyası zinciriyle çalışır. `plugins.json` içindeki `fileHash`, release'e yüklenen `NRTV.cs3` ile **birebir** aynı olmalıdır; aksi halde CloudStream kurulumu reddeder.
 
-Bu depo yerel kurulum içindir. GitHub’a yüklemek CloudStream’e otomatik güncelleme deposu eklemez.
+1. [Bakım rehberini](BAKIM.md) kullanarak değişikliği ve varsa yeni testi ekle.
+2. [manifest.json](../manifest.json) içindeki sayısal `version` değerini artır (ör. 1 → 2). Giriş sınıfı Kotlin paket ve sınıf adıyla aynı kalmalı.
+3. Son derlemeyi yap ve testleri çalıştır: `python build.py --test`, `python tools/check_package.py`. Gerçek Android cihazda üç kategoriyi, aramayı ve kanal değiştirmeyi dene.
+4. `python tools/make_repo.py` çalıştır. `plugins.json` yeni sürüm etiketini (`vN`) ve dosya özetini alır. **Bundan sonra yeniden derleme yapma**; her derleme farklı bir dosya üretir.
+5. `dist/NRTV.cs3`, `manifest.json`, `plugins.json` dosyalarını birlikte commit et, `vN` etiketini oluştur ve `main` ile etiketi gönder.
+6. GitHub'da `vN` etiketiyle bir release oluştur ve **aynı** `dist/NRTV.cs3` dosyasını `NRTV.cs3` adıyla ekle.
+7. Kontrol: `plugins.json` içindeki adresten indirilen dosyanın SHA-256 değeri `fileHash` ile aynı olmalı.
+
+Test verilerini ve ağ kayıtlarını yayımlama.

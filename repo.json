@@ -1,0 +1,9 @@
+{
+  "name": "NRTV",
+  "description": "NRTV CloudStream eklentisi",
+  "manifestVersion": 1,
+  "iconUrl": null,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/plugins.json"
+  ]
+}
