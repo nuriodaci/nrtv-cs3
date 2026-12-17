@@ -1,0 +1,14 @@
+{
+  "annotations.jar": "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478",
+  "cloudstream.aar": "dd9648f0873e78808d57cc014ac9cc04dd928a51ae377e7e28db84b9d0ecd16f",
+  "coroutines.jar": "9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5",
+  "jsoup.jar": "5be1ccd3228ae5fd6eed1bd6d827bac2bc65b91c20e9957d16ea65f739f15302",
+  "kotlin-compiler-embeddable.jar": "8dbd882fa58c3d17e683a27390288315f8b490f8e3e3b1be4dc3e280d37e285a",
+  "kotlin-daemon-embeddable.jar": "39bcb02d8c293aa678554c8b49d7ff84657021709283c6186e3a40806af9bd10",
+  "kotlin-script-runtime.jar": "db826961371d6605318d9c4e4bfcdbfac94c3a0892cdcabd55224870fead57f1",
+  "kotlin-stdlib.jar": "887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1",
+  "okhttp.jar": "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
+  "okio.jar": "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412",
+  "r8.jar": "0d4f2f68c4fcbc9434eff122f41feb6fb1d98efd2faa530cec1abacab1cea03d",
+  "reflect.jar": "3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203"
+}

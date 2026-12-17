@@ -1,0 +1,53 @@
+# NRTV rehberi
+
+Bu depo yalnızca standart Android CloudStream için NRTV eklentisini içerir. APK derlemek veya sunucu çalıştırmak gerekmez.
+
+## Kurulum ve güncelleme
+
+1. [NRTV.cs3](../dist/NRTV.cs3?raw=true) dosyasını indir. Dosya adı `.zip` ile bitmemeli.
+2. CloudStream’in dosyalara erişmesine izin ver. Dahili depolamada `Cloudstream3/plugins/` klasörünü oluştur.
+3. Dosyayı bu klasöre kopyala. Güncellerken eskisinin üzerine yaz; ikinci bir NRTV kopyası bırakma.
+4. CloudStream’i tamamen kapatıp aç. Kaynaklarda **NRTV**’yi seç. Gerekirse Türkçe dilini ve canlı TV türünü etkinleştir.
+
+Selçuk’un özel biçimli parçalarını yalnızca uygulamanın dahili oynatıcısı dönüştürür. Harici oynatıcı, indirme ve Chromecast bu sürümün hedefi değil. Paket imzasızdır; güvendiğin bir kopyayı kullan.
+
+## Geliştirme
+
+Komutları bu deponun kökünde çalıştır. JDK 17+ (JDK 21 ile denendi), Python 3.10+ ve ilk derlemede internet gerekir. Android SDK gerekmez.
+
+```sh
+python build.py --test
+python tools/check_package.py
+```
+
+`build.py` derleyici ve kütüphaneleri `build/deps/` altına indirir, SHA-256 değerlerini `deps.sha256.json` ile karşılaştırır. Kotlin kaynakları JVM sınıflarına, ardından D8 ile Android DEX’e çevrilir. Çıktı `dist/NRTV.cs3` dosyasıdır. Android API hedefinin alt sınırı 23’tür; gerçek uyumluluk CloudStream sürümüne de bağlıdır.
+
+- `python build.py`: sadece derle.
+- `python build.py --test`: derle, yapay HTTP yanıtları ile kategori, önbellek, sunucu yedeği ve parça yönlendirme testlerini çalıştır. Canlı kaynaklara istek göndermez.
+- `python build.py --test --live`: gerçek ağda üç kategoriyi, ilk kanalların HLS listelerini ve ilk dört Selçuk kanalından birer parçayı dener. **Çıktıda FAILED ara**; canlı hatalar yakalandığı için sıfır çıkış kodu tek başına başarı sayılmaz.
+- `python build.py --test --fixtures fixtures`: yerel referans kaydıyla test eder. Kayıtlar repoda yoktur. [Beklenen dosyalar](WPNG.md).
+- `python tools/check_package.py`: arşiv, manifest, DEX ve giriş sınıfını çevrimdışı kontrol eder. Telefonda çalıştığını kanıtlamaz.
+
+Derleme testlerden önce paketi yeniler. Hatalı bir testten sonra üretilen paketi yayımlama.
+
+## Kod haritası
+
+| Yol | Sorumluluk |
+|---|---|
+| [NrtvPlugin.kt](../src/NrtvPlugin.kt) | Eklenti kaydı, ana sayfa, arama, kanal ayrıntıları ve oynatıcı bağlantısı |
+| [Catalog.kt](../src/Catalog.kt) | Kaynak keşfi, kanal kimliği, önbellek, HLS kontrolü |
+| [EntrySocket.kt](../src/EntrySocket.kt) | Selçuk giriş isteğinin bağlantı sıfırlanması durumundaki yeniden denemesi |
+| [SelcukConfig.kt](../src/SelcukConfig.kt) | Oynatıcı yapılandırmasının okunması |
+| [SelcukInterceptor.kt](../src/SelcukInterceptor.kt) | Oynatıcı yanıtının türünü belirleme ve dönüştürme |
+| [Wpng.kt](../src/Wpng.kt) | Cihazdaki Kotlin WPNG v5 çözücüsü |
+| [Test.kt](../test/Test.kt) | JVM testleri |
+| [wpng.mjs](../reference/wpng.mjs) | Bağımsız karşılaştırma aracı; eklentinin içine girmez |
+
+## Sürüm hazırlama
+
+1. [Bakım rehberini](BAKIM.md) kullanarak değişikliği ve varsa yeni testi ekle.
+2. Yeni sürüm için [manifest.json](../manifest.json) içindeki sayısal `version` değerini artır. Giriş sınıfı Kotlin paket ve sınıf adıyla aynı kalmalı.
+3. Testleri ve paket kontrolünü çalıştır. Gerçek Android cihazda üç kategoriyi, aramayı ve kanal değiştirmeyi dene.
+4. `git status --short` ve `git diff --stat` ile değişiklikleri incele. Manifest ile derlenmiş paketi birlikte kaydet. Test verilerini ve ağ kayıtlarını yayımlama.
+
+Bu depo yerel kurulum içindir. GitHub’a yüklemek CloudStream’e otomatik güncelleme deposu eklemez.

@@ -1,0 +1,158 @@
+package tr.nrtv
+
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.ByteString.Companion.encodeUtf8
+
+private class Fixture : Fetch {
+    var domain = "a.example"
+    val calls = mutableListOf<String>()
+    override fun get(url: HttpUrl, referer: HttpUrl?): Page {
+        calls += url.toString()
+        fun html(s:String) = Page(url,s.encodeToByteArray())
+        when (url.toString()) {
+            Site.SELCUKSPORT.entry -> return html("""<a href="https://ad.example"><img alt="Diğer Giriş"></a><a href="https://s.example"><img alt="Site Giriş"></a>""")
+            Site.ARDASPOR.entry -> return html("""<a href="https://$domain/"><span>ArdaSpor Canlı Maç Girişi</span> GÜNCEL</a>""")
+            Site.MAHSUNSPORTS.entry -> return html("""<a href="/#sports">Canlı Maç Girişi</a><a href="https://m.example">CANLI MAÇ GİRİŞİ</a>""")
+        }
+        if (url.encodedPath.endsWith(".m3u8")) {
+            check(referer != null)
+            if (url.host=="bad.example") return html("<h1>error</h1>")
+            return html("#EXTM3U\n#EXTINF:6,\nsegment.ts\n")
+        }
+        return when(url.encodedPath) {
+            "/" -> when (url.host) {
+                domain -> html("""<div data-category="Futbol"><a class="match-item" href="/bad">ignore</a></div><div data-category="TV"><a class="match-item" href="/watch/one" data-title="TV 1"></a></div>""")
+                "s.example" -> html("""<a href="#new">7/24 TV</a><div id="new"><a data-url="https://player.example/x?id=tv#abc"><div class="name">TV 1</div></a><a data-url="Undefined channel.">bad</a></div>""")
+                "m.example" -> html("""<script src="https://list.example/script8.js?v=3"></script>""")
+                else -> error("unexpected site $url")
+            }
+            "/script8.js" -> html("""const matches=[{title:'No',url:'/x?id=bad'}]; const channels = [{title:'TV 1',url:'/event.html?id=androstreamliveabc'}];""")
+            "/event.html" -> html("""this.baseurls=['https://bad.example/live/','https://good.example/live/'];""")
+            "/watch/one" -> html("""<iframe id="playerFrame" src="/channel/watch/one"></iframe>""")
+            "/channel/watch/one" -> html("""<iframe src="/loadstream.php?x=1&amp;id=2"></iframe>""")
+            "/loadstream.php" -> html("'" + "window.config={match:{source:\"https://a.example/one.m3u8\"}}".encodeUtf8().base64().trimEnd('=') + "|atob'")
+            "/api/config" -> {
+                val base = "https://cdn.example/live/".encodeToByteArray()
+                val msg = byteArrayOf(10,(base.size+2).toByte(),10,base.size.toByte())+base
+                val k = "5d236d014d9a94cf5d8b18223626458b3065d7706ccc7bb8"
+                val nonce = ByteArray(8) { it.toByte() }
+                val data = ByteArray(msg.size) { i -> (msg[i].toInt() xor k[i%k.length].code xor (i%8) xor (31*i+7)).toByte() }
+                Page(url,byteArrayOf(10,8)+nonce+byteArrayOf(18,data.size.toByte())+data)
+            }
+            else -> error("unexpected $url")
+        }
+    }
+}
+
+private fun checkInterceptor() {
+    val ts = ByteArray(188*4) { if (it%188==0) 0x47 else 0 }
+    val png = byteArrayOf(-119,80,78,71,13,10,26,10,0)
+    val list = "#EXTM3U\n#EXTINF:6,\nchunk\n".encodeToByteArray()
+    var calls = 0
+    var content = list
+    val client = OkHttpClient.Builder().addInterceptor(SelcukInterceptor { bytes ->
+        check(bytes.contentEquals(png)); calls++; ts
+    }).addInterceptor { c ->
+        Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .header("Content-Type", "image/png").body(content.toResponseBody()).build()
+    }.build()
+    for (sample in listOf(list,ts,png)) {
+        content = sample
+        val request = Request.Builder().url("https://media.example/part").build()
+        client.newCall(request).execute().use { r ->
+            check(r.body!!.bytes().contentEquals(if(sample===png) ts else sample))
+            if(sample===png) check(r.header("Content-Type")=="video/mp2t")
+        }
+    }
+    check(calls==1)
+    println("PASS: interceptor leaves playlist/TS unchanged and routes PNG only")
+}
+
+fun main(args: Array<String>) = runBlocking {
+    checkInterceptor()
+    val fetch=Fixture()
+    var clock=0L
+    val catalog=Catalog(fetch) { clock }
+    val expected=listOf("https://cdn.example/live/tv/playlist.m3u8", "https://a.example/one.m3u8", "https://good.example/live/androstreamliveabc.m3u8")
+    Site.values().forEachIndexed { index,site ->
+        val station=catalog.stations(site).single()
+        check(station.title=="TV 1")
+        check(catalog.resolve(station.key).url.toString()==expected[index])
+        check(fetch.calls.count { it==site.entry }==1)
+    }
+    val key=catalog.stations(Site.ARDASPOR).single().key
+    clock=601_000_000_000L
+    fetch.domain="new.example"
+    check(catalog.station(key)?.page?.host==fetch.domain)
+    check(catalog.station("https://other.invalid/ARDASPOR/one")==null)
+    check(runCatching { SelcukConfig.bases(byteArrayOf(10,127)) }.exceptionOrNull() is IOException)
+    println("PASS: three categories, TV-only, HLS, failover, TTL, invalid config")
+    val fixture = args.indexOf("--fixtures")
+    if (fixture >= 0) {
+        val root = File(args[fixture+1])
+        val offline = Fetch { url, _ ->
+            val file = when {
+                url.toString() == Site.SELCUKSPORT.entry -> "selcuk.html"
+                url.encodedPath == "/" -> "selmain.html"
+                url.encodedPath == "/api/config" -> "cfg.bin"
+                url.encodedPath.endsWith(".m3u8") -> "pl.m3u8"
+                else -> error("unexpected fixture URL $url")
+            }
+            Page(url, File(root,file).readBytes())
+        }
+        val saved = Catalog(offline)
+        val rows = saved.stations(Site.SELCUKSPORT)
+        val media = saved.resolve(rows.first().key)
+        check(media.url.encodedPath.endsWith("/playlist.m3u8"))
+        println("PASS: saved Selçuk website ${rows.size} channels, config and HLS")
+        val seg = File(root, "seg.bin").readBytes()
+        repeat(3) {
+            val t0 = System.nanoTime()
+            val ts = Wpng.decode(seg)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(ts).joinToString("") { "%02x".format(it) }
+            check(sha == "1dece7274d9c02bd1ae8f16ed5f185397ff109ce10191cf0a5cf0addc3f43477") { "WPNG sha $sha" }
+            println("PASS: pure Kotlin WPNG -> ${ts.size} TS bytes, ${ms} ms (desktop JVM)")
+        }
+        // Tampering must be rejected by Poly1305, not produce garbage video.
+        val img = Wpng.readPng(seg)
+        check(img.rgb.size == 2100660)
+        val bad = seg.copyOf(); bad[bad.size / 2] = (bad[bad.size / 2].toInt() xor 1).toByte()
+        check(runCatching { Wpng.decode(bad) }.isFailure)
+        println("PASS: tampered segment rejected")
+    }
+    if (args.contains("--live")) {
+        val live = Catalog(Web())
+        for (site in Site.values()) {
+            try {
+                val channels = live.stations(site)
+                val stream = live.resolve(channels.first().key)
+                println("$site: ${channels.size}, ${channels.first().title}: HLS ${stream.url.host}")
+            } catch (e: Exception) { println("$site: FAILED ${e.message}") }
+        }
+        // Real Selçuk segments: fetch the newest part of a few channels and convert it.
+        val web = Web()
+        val sel = runCatching { live.stations(Site.SELCUKSPORT) }.getOrDefault(emptyList())
+        for (ch in sel.take(4)) {
+            try {
+                val stream = live.resolve(ch.key)
+                val list = web.get(stream.url, stream.referer)
+                val part = list.text().lines().map { it.trim() }.last { it.isNotEmpty() && !it.startsWith("#") }
+                val seg = web.get(list.url.resolve(part)!!, stream.referer).bytes
+                val png = seg.size > 8 && seg[0].toInt() == -119 && seg[1].toInt() == 80
+                val ts = if (png) Wpng.decode(seg) else seg
+                check(ts.size % 188 == 0 && (ts.indices step 188).all { ts[it].toInt() == 0x47 })
+                println("LIVE ${ch.title}: ${list.url.host} -> ${if (png) "WPNG" else "TS"} ${seg.size} -> ${ts.size} TS bytes OK")
+            } catch (e: Exception) { println("LIVE ${ch.title}: FAILED ${e.message}") }
+        }
+    }
+    Unit
+}
