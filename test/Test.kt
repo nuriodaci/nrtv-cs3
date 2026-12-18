@@ -179,6 +179,7 @@ fun main(args: Array<String>) = runBlocking {
     checkPatterns()
     checkInterceptor()
     checkKool()
+    checkInat()
     val fetch=Fixture()
     var clock=0L
     val catalog=Catalog(fetch) { clock }
@@ -242,6 +243,7 @@ fun main(args: Array<String>) = runBlocking {
         check(used && page.text() == "ok")
         println("PASS: connection failure retried with split TLS")
     }
+    if (args.contains("--live-inat")) liveInat()
     if (args.contains("--live-kool")) {
         val live = Catalog(Web())
         val channels = live.stations(Site.KOOL)

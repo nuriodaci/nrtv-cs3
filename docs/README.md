@@ -30,7 +30,7 @@ python tools/check_package.py
 
 - `python build.py`: sadece derle.
 - `python build.py --test`: derle, yapay HTTP yanıtları ile kategori, önbellek, sunucu yedeği ve parça yönlendirme testlerini çalıştır. Canlı kaynaklara istek göndermez.
-- `python build.py --test --live`: gerçek ağda dört kategoriyi, ilk kanalların HLS listelerini ve seçili dört kanaldan birer video parçasını dener. **Çıktıda FAILED ara**; canlı hatalar yakalandığı için sıfır çıkış kodu tek başına başarı sayılmaz.
+- `python build.py --test --live`: gerçek ağda tüm kategorileri, ilk kanalların HLS listelerini ve seçili dört kanaldan birer video parçasını dener. **Çıktıda FAILED ara**; canlı hatalar yakalandığı için sıfır çıkış kodu tek başına başarı sayılmaz.
 - `python build.py --test --fixtures fixtures`: yerel referans kaydıyla test eder. Kayıtlar repoda yoktur. [Beklenen dosyalar](WPNG.md).
 - `python tools/check_package.py`: arşiv, manifest, DEX ve giriş sınıfını çevrimdışı kontrol eder. Telefonda çalıştığını kanıtlamaz.
 
@@ -53,7 +53,7 @@ CloudStream depo adresi `repo.json` → `plugins.json` → GitHub release dosyas
 
 1. [Bakım rehberini](BAKIM.md) kullanarak değişikliği ve varsa yeni testi ekle.
 2. [manifest.json](../manifest.json) içindeki sayısal `version` değerini artır (ör. 1 → 2). Giriş sınıfı Kotlin paket ve sınıf adıyla aynı kalmalı.
-3. Son derlemeyi yap ve testleri çalıştır: `python build.py --test`, `python tools/check_package.py`. Gerçek Android cihazda dört kategoriyi, aramayı ve kanal değiştirmeyi dene.
+3. Son derlemeyi yap ve testleri çalıştır: `python build.py --test`, `python tools/check_package.py`. Gerçek Android cihazda tüm kategorileri, aramayı ve kanal değiştirmeyi dene.
 4. `python tools/make_repo.py` çalıştır. `plugins.json` yeni sürüm etiketini (`vN`) ve dosya özetini alır. **Bundan sonra yeniden derleme yapma**; her derleme farklı bir dosya üretir.
 5. `dist/NRTV.cs3`, `manifest.json`, `plugins.json` dosyalarını birlikte commit et, `vN` etiketini oluştur ve `main` ile etiketi gönder.
 6. GitHub'da `vN` etiketiyle bir release oluştur ve **aynı** `dist/NRTV.cs3` dosyasını `NRTV.cs3` adıyla ekle.

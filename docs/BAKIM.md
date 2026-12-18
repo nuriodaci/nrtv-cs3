@@ -31,6 +31,41 @@
 
 Anahtar değiştiğinde aynı değeri `reference/wpng.mjs → deriveK1()` içinde de güncelle ve iki uygulamayı aynı örnekle karşılaştır. Biçim ayrıntıları için [WPNG.md](WPNG.md).
 
+## İnat TV (INAT)
+
+Eklenti iki kanal listesini de cihazdan alır. PHP, ayrı bir sunucu veya kayıtlı M3U dosyası gerekmez. **Bir kanalın yayın adresi değiştiğinde koda yeni adres yazma.** Önce hangi adımın bozulduğunu bul.
+
+### Normal çalışma
+
+1. [Inat.kt](../src/Inat.kt) içindeki `channels()` spor ve TV listelerini ayrı ayrı ister. Bir istek başarısız olursa diğeriyle devam eder. `parse()` web sayfası, tanıtım bağlantısı ve DRM kayıtlarını eler. [Catalog.kt](../src/Catalog.kt) aynı kimliğe sahip kayıtları tekilleştirir. `A`, `B` gibi farklı seçenekler ayrı kalır.
+2. Favorilere yayın adresi değil, kanal adından türetilen `INAT/kimlik` kaydedilir. Liste 10 dakika bellekte kalır. Süre bitince ilk istekte yenilenir. İki liste de alınamazsa normal yenilemede son başarılı liste korunur ve 30 saniye sonra yeniden denenebilir.
+3. Kanal açılınca `resolve()` doğrudan adresi listeden alır (`live_url_mode`), kanalın çözümleme isteğini yeniden yapar (`tekli_regex_lb…`) veya sayfadan HLS adresini okur (diğer `tekli_regex…` türleri). Çözümleme sonucu diske yazılmaz. Oynatma öncesi çözümleme veya HLS kontrolü başarısız olursa katalog bir kez yenilenip aynı kimlik tekrar denenir.
+4. `Catalog.validate()` canlı HLS listesini kontrol eder. `Web.playlist()` ve [NrtvPlugin.kt](../src/NrtvPlugin.kt) içindeki `loadLinks()` aynı kanala ait başlıkları kullanır. Yayın başladıktan sonra adresin süresi dolarsa kanalı tekrar aç.
+
+### Soruna göre güncelleme
+
+| Belirti | Kontrol ve müdahale |
+|---|---|
+| Kategori boş veya yalnızca bir grup var | `channels()` içinde iki isteğin HTTP durumunu ve ayrı ayrı dönen satır sayısını kontrol et. Adres değiştiyse yalnızca doğruladığın `SPORTS` veya `TV` sabitini güncelle. İkisi de reddediliyorsa önce cihaz saatini ve `signed()` içindeki istek biçimini kontrol et. |
+| HTTP 200 geliyor ama liste çözülemiyor | Yanıtın HTML hata sayfası olmadığını kontrol et. `decode()` sonrasında JSON dizisi beklenir. Alanlar değiştiyse `parse()` ve `fields()` için küçük, yapay bir örnek ekle. Kimlik üretimini gereksiz yere değiştirme; favoriler etkilenir. |
+| Yalnızca belli türde kanallar açılmıyor | Önce `chType` değerini belirle. Doğrudan kanallarda `chUrl`, katmanlı yanıtlarda `resolveData()`, sayfa tabanlı kanallarda `resolve()` içindeki ayraçları kontrol et. Sunucudan gelen deseni doğrudan regex olarak çalıştırma. |
+| Liste var, oynatıcı 403 veriyor | `readHeaders()` → `media()` → `Web.playlist()` → `loadLinks()` sırasıyla `User-Agent`, `Referer`, `Origin` ve `X-Requested-With` aktarımını karşılaştır. Başlıkları tüm kaynaklara sabitleme. Liste ve çözümleme HTTPS kullanır; bazı medya adresleri HTTP olduğu için Android ağ politikası bunları engelleyebilir. |
+| HLS açılıyor ama görüntü yok | Ana listeyi, varsa alt listeyi ve son video parçasını ayrı dene. Bir kanaldaki CDN hatası için tüm kaynağın kodunu değiştirme. |
+
+### Değişikliği doğrulama
+
+Depo kökünden çalıştır:
+
+```sh
+python build.py --test
+python build.py --test --live-inat
+python tools/check_package.py
+```
+
+- İlk komut çevrimdışı testleri çalıştırır. Yeni davranış için [InatTest.kt](../test/InatTest.kt) içindeki `InatFixture` örneklerini güncelle. Gerçek yanıtları, anahtarları veya süreli URL’leri test verisine koyma.
+- İkinci komut güncel kanal sayısını ve tür dağılımını yazdırır. `liveInat()` beş örnekte HLS ve gerçek video parçasının başlangıcını denetler. Bir örnek başarısız olursa komut hata verir. Kanal adı değişmişse önce yeni kimliği doğrula, sonra yalnızca test örneğini güncelle. Kanal sayısı sabit değildir; listelenmek oynatma garantisi değildir.
+- Son komut paketi denetler. Ayrıca Android’de aramayı, favoriden açmayı, kanal geçişini ve 10 dakika sonra yeniden açmayı dene. Dağıtım için [sürüm hazırlama adımlarını](README.md#sürüm-hazırlama) izle.
+
 ## Diğer kategoriler
 
 - **KOOL:** `kool.ws/#/channels` sayfasındaki **Live TV → Turkey → A-Z** seçiminin JSON istekleri kullanılır. `Kool.stations()` her sayfada `filter[group]=Turkey` ve `sort=name` gönderir, `nextCursor` bitene kadar devam eder. Yalnızca Türkiye etiketli `live` kayıtları alınır; film ve dizi kataloğu okunmaz. `Kool.resolve()` her oynatmada yeni bir canlı HLS adresi ister. Bazı yayın listeleri HTTP kullanır; katalog ve çözümleme istekleri HTTPS kalır. Android ağ politikası HTTP'yi engellerse bu kanallar açılmayabilir.

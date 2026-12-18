@@ -1,6 +1,6 @@
 {
   "name": "NRTV",
   "pluginClassName": "tr.nrtv.NrtvPlugin",
-  "version": 5,
+  "version": 6,
   "requiresResources": false
 }

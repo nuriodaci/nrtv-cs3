@@ -8,7 +8,10 @@ import unicodedata
 from pathlib import Path
 
 # Include short names, but don't match the ending of words like "kanallarda".
-SOURCE = re.compile(r"kool|selcuk|mahsun|ardaspor|(?<![a-z])arda(?![a-z])")
+SOURCE = re.compile(
+    r"kool|selcuk|mahsun|ardaspor|(?<![a-z])arda(?![a-z])"
+    r"|inattv|(?<![a-z])inat|sprbox|diziboxen"
+)
 
 
 def check(label, data):

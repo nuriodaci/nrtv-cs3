@@ -67,8 +67,8 @@ class Nrtv(private val catalog: Catalog) : MainAPI() {
     ): Boolean {
         val stream = catalog.resolve(data)
         callback(newExtractorLink(this.name, stream.site.name, stream.url.toString(), ExtractorLinkType.M3U8) {
-            referer = stream.referer.toString()
-            headers = mapOf("User-Agent" to UA)
+            referer = stream.referer?.toString().orEmpty()
+            headers = stream.headers
         })
         return true
     }

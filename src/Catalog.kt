@@ -23,21 +23,29 @@ enum class Site(val entry: String, val label: String? = null) {
     SELCUKSPORT("https://www.selcuksportshd.is/", "site giris"),
     ARDASPOR("https://ardaspor.live/", "ardaspor canli mac girisi"),
     MAHSUNSPORTS("https://mahsunsports.com/", "canli mac girisi"),
-    KOOL("https://kool.ws/")
+    KOOL("https://kool.ws/"),
+    INAT(Inat.SPORTS)
 }
 
 // Persist the channel identity, not a short-lived site or CDN URL.
-data class Station(val site: Site, val id: String, val title: String, val page: HttpUrl, val origin: HttpUrl) {
+data class Station(
+    val site: Site, val id: String, val title: String, val page: HttpUrl, val origin: HttpUrl,
+    val inat: InatChannel? = null
+) {
     val key get() = "$CATALOG/${site.name}/$id"
 }
-data class Stream(val url: HttpUrl, val referer: HttpUrl, val site: Site)
+data class Stream(
+    val url: HttpUrl, val referer: HttpUrl?, val site: Site,
+    val headers: Map<String, String> = mapOf("User-Agent" to UA)
+)
 data class Page(val url: HttpUrl, val bytes: ByteArray) {
     fun text() = bytes.toString(Charsets.UTF_8)
     fun doc(): Document = Jsoup.parse(text(), url.toString())
 }
 fun interface Fetch {
     fun get(url: HttpUrl, referer: HttpUrl?): Page
-    fun playlist(url: HttpUrl, referer: HttpUrl, site: Site): Page = get(url, referer)
+    fun exchange(request: Request): Page = throw IOException("Özel HTTP isteği desteklenmiyor")
+    fun playlist(stream: Stream): Page = get(stream.url, stream.referer)
 }
 fun HttpUrl.root(): HttpUrl = resolve("/")!!
 
@@ -66,15 +74,32 @@ class Web(private val fallback: (HttpUrl, HttpUrl?) -> Page = SplitTls::get) : F
         }
     }
 
-    // KOOL sometimes resolves to a plain HTTP playlist. Keep all API and page requests HTTPS-only.
-    override fun playlist(url: HttpUrl, referer: HttpUrl, site: Site): Page =
-        if (site == Site.KOOL && !url.isHttps) request(url, referer) else get(url, referer)
+    override fun exchange(request: Request): Page {
+        if (!request.url.isHttps) throw HttpStatusException("HTTPS gerekli")
+        return execute(request)
+    }
+
+    // Only the media playlist, never a catalogue or resolver, may use plain HTTP.
+    override fun playlist(stream: Stream): Page {
+        if (stream.site == Site.INAT) {
+            val req = Request.Builder().url(stream.url)
+            stream.referer?.let { req.header("Referer", it.toString()) }
+            stream.headers.forEach { (k, v) -> req.header(k, v) }
+            return execute(req.build())
+        }
+        if (stream.site == Site.KOOL && !stream.url.isHttps) return request(stream.url, stream.referer)
+        return get(stream.url, stream.referer)
+    }
 
     private fun request(url: HttpUrl, referer: HttpUrl?): Page {
         val req = Request.Builder().url(url).header("User-Agent", UA).header("Accept-Language", "tr-TR,tr;q=0.9")
         if (referer != null) req.header("Referer", referer.toString())
-        http.newCall(req.build()).execute().use { res ->
-            if (!res.isSuccessful) throw HttpStatusException("${url.host}: HTTP ${res.code}")
+        return execute(req.build())
+    }
+
+    private fun execute(req: Request): Page {
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw HttpStatusException("${req.url.host}: HTTP ${res.code}")
             val source = res.body?.source() ?: throw IOException("Boş yanıt")
             if (source.request(4L * 1024 * 1024 + 1)) throw IOException("Yanıt çok büyük")
             return Page(res.request.url, source.readByteArray())
@@ -87,6 +112,7 @@ class Web(private val fallback: (HttpUrl, HttpUrl?) -> Page = SplitTls::get) : F
 object Patterns {
     val SPACE = Regex("\\s+")
     val ID = Regex("[a-zA-Z0-9_\\-]{1,128}")
+    val NON_SLUG = Regex("[^a-z0-9]+")
     val CHANNELS = Regex("""(?s)\bchannels\s*=\s*\[(.*?)\]""")
     val OBJECT = Regex("""\{[^\{\}]*\}""")
     val FIELD = Regex("""["']?(title|url)["']?\s*:\s*["']([^"']+)["']""")
@@ -97,7 +123,7 @@ object Patterns {
     val BASE64 = Regex("[a-zA-Z0-9+/]{40,}={0,2}")
     val M3U8 = Regex("""https?://[^"'<>\s\\]+\.m3u8[^"'<>\s\\]*""")
     val DOH_IPV4 = Regex(""""data"\s*:\s*"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"""")
-    val all = listOf(SPACE, ID, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4)
+    val all = listOf(SPACE, ID, NON_SLUG, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4)
 }
 
 fun fold(s: String) = s.lowercase(Locale.ROOT).replace("\u0307", "").replace('ı','i')
@@ -112,6 +138,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
     }
     private val cache = Site.values().associateWith { Cache() }
     private val idPattern = Patterns.ID
+    private val inat = Inat(web)
 
     suspend fun stations(site: Site, force: Boolean = false): List<Station> = withContext(Dispatchers.IO) {
         val slot = cache.getValue(site)
@@ -153,6 +180,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
     private fun discover(site: Site): List<Station> {
         return when (site) {
             Site.KOOL -> Kool.stations(web)
+            Site.INAT -> inat.channels()
             Site.SELCUKSPORT -> {
                 val home = landingPage(site)
                 val doc = home.doc()
@@ -214,6 +242,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
     private fun resolveOnce(ch: Station): Stream {
         val ref = if (ch.site == Site.SELCUKSPORT) ch.page.root() else ch.origin
         val urls = when (ch.site) {
+            Site.INAT -> return validate(inat.resolve(ch))
             Site.KOOL -> listOf(Kool.resolve(web, ch))
             Site.ARDASPOR -> listOf(ardaSource(ch))
             Site.MAHSUNSPORTS -> {
@@ -229,12 +258,19 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
             }
         }
         for (url in urls.distinct()) {
-            val body = try { web.playlist(url, ref, ch.site).text() } catch (_: IOException) { continue }
-            if (ch.site == Site.KOOL && (body.contains("#EXT-X-ENDLIST") || body.contains("#EXT-X-PLAYLIST-TYPE:VOD"))) continue
-            if (body.removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U") &&
-                (body.contains("#EXTINF:") || body.contains("#EXT-X-STREAM-INF:"))) return Stream(url, ref, ch.site)
+            try { return validate(Stream(url, ref, ch.site)) } catch (_: IOException) { continue }
         }
         throw IOException("${ch.title}: geçerli HLS yayını bulunamadı")
+    }
+
+    private fun validate(stream: Stream): Stream {
+        val body = web.playlist(stream).text().removePrefix("\uFEFF").trimStart()
+        if (!body.startsWith("#EXTM3U") || (!body.contains("#EXTINF:") && !body.contains("#EXT-X-STREAM-INF:")))
+            throw IOException("Geçersiz HLS listesi")
+        if ((stream.site == Site.KOOL || stream.site == Site.INAT) &&
+            (body.contains("#EXT-X-ENDLIST") || body.contains("#EXT-X-PLAYLIST-TYPE:VOD")))
+            throw IOException("Canlı yayın değil")
+        return stream
     }
 
     private fun ardaSource(ch: Station): HttpUrl {
