@@ -187,6 +187,14 @@ fun main(args: Array<String>) = runBlocking {
         val split = runCatching { SplitTls.get(entry, null) }
         println("ENTRY plain TLS: ${if (plain.isSuccess) "OK (engel yok)" else "engelli -> " + plain.exceptionOrNull()?.message?.take(60)}")
         println("ENTRY split TLS (SSLEngine): ${split.map { "OK " + it.bytes.size + " bayt, 'Site Giriş' var: " + fold(it.text()).contains("site giris") }.getOrElse { "FAILED " + it.message }}")
+        // Mobile operators answer blocked names with a block-server IP; DoH must return the real one.
+        val doh = runCatching { SplitTls.resolve(entry.host) }
+        println("DOH ${entry.host}: ${doh.map { l -> l.joinToString { it.hostAddress ?: "?" } }.getOrElse { "FAILED " + it.message }}")
+        // An untrusted certificate must be rejected and the error must name the certificate.
+        val bad = runCatching { SplitTls.get("https://self-signed.badssl.com/".toHttpUrl(), null) }
+        val badMsg = bad.exceptionOrNull()?.message.orEmpty()
+        check(bad.isFailure) { "untrusted certificate accepted" }
+        println("UNTRUSTED CERT: ${if (badMsg.contains("sertifika:")) "PASS reddedildi, mesaj: " + badMsg.take(140) else "FAILED mesajda sertifika yok: " + badMsg.take(140)}")
         val live = Catalog(Web())
         for (site in Site.values()) {
             try {

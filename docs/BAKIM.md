@@ -12,6 +12,7 @@
 | Belirti | İlk kontrol | İlgili kod |
 |---|---|---|
 | Giriş sayfası açılamıyor | DNS, bağlantı, HTTP durumu ve sertifika. 403 veya zaman aşımı, tek başına video formatının değiştiğini göstermez. | `Catalog.kt → Web`, `SplitTls.kt` |
+| Wi-Fi'da çalışıyor, mobil veride "Trust anchor ... not found" veya sertifika hatası | Operatör DNS'te engel sunucusunun IP'sini veriyor. Bağlantı hatasında adres DNS-over-HTTPS (1.1.1.1, 8.8.8.8) ile çözülür. Hata sürüyorsa mesajdaki `sertifika: ..., veren: ...` ve IP bilgisine bak: veren gerçek bir sertifika kuruluşu değilse araya giren bir sunucu var. | `SplitTls.resolve()`, `SplitTls.get()` |
 | Giriş bağlantısı bulunamadı | Sabit giriş adresi, bağlantının metni veya içindeki resmin alt metni değişti mi? Geçici alan adını kalıcı adres olarak yazma. | `Site.SELCUKSPORT`, `discover()` |
 | 7/24 TV bulunamadı veya boş | Sekmenin metni, hedef ID, kanal adı, kimlik ve geçerli bağlantı sayısı. Sabit sekme numarası kullanma. | `Catalog.discover()` |
 | Kanal görünüyor ama HLS bulunamıyor | Oynatıcı yapılandırması mı okunamıyor, yoksa bulunan yayın adresi HTML mi dönüyor? | `SelcukConfig.bases()`, `Catalog.resolveOnce()` |

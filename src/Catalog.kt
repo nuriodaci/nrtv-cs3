@@ -88,7 +88,8 @@ object Patterns {
     val SOURCE = Regex("""["']?source["']?\s*:\s*["'](https?://[^"']+)["']""")
     val BASE64 = Regex("[a-zA-Z0-9+/]{40,}={0,2}")
     val M3U8 = Regex("""https?://[^"'<>\s\\]+\.m3u8[^"'<>\s\\]*""")
-    val all = listOf(SPACE, ID, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8)
+    val DOH_IPV4 = Regex(""""data"\s*:\s*"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"""")
+    val all = listOf(SPACE, ID, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4)
 }
 
 fun fold(s: String) = s.lowercase(Locale.ROOT).replace("\u0307", "").replace('ı','i')

@@ -2,13 +2,23 @@ package tr.nrtv
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.security.KeyStore
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngineResult.HandshakeStatus
 import javax.net.ssl.SSLEngineResult.Status
+import javax.net.ssl.SSLException
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.internal.tls.OkHostnameVerifier
 
 /**
@@ -17,14 +27,46 @@ import okhttp3.internal.tls.OkHostnameVerifier
  * Uses SSLEngine so this code decides every TCP write: the first TLS record is
  * sent as two TCP segments (5 bytes + rest). A socket wrapper cannot do this on
  * Android, because Conscrypt writes to the file descriptor directly.
+ * Mobile operators also answer blocked names with their own block-server IP in DNS,
+ * so the address is resolved with DNS-over-HTTPS (Cloudflare, then Google) first.
  * Not a proxy or VPN: direct connection, normal certificate chain and hostname checks.
  */
 object SplitTls {
     private const val MAX = 4 * 1024 * 1024
+    private val DOH = listOf(
+        "https://1.1.1.1/dns-query?type=A&name=",
+        "https://8.8.8.8/resolve?type=A&name="
+    )
+    private val dohClient by lazy {
+        OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
+    }
+
+    /** IPv4 addresses from DNS-over-HTTPS; system DNS only if both resolvers fail. */
+    fun resolve(host: String): List<InetAddress> {
+        for (endpoint in DOH) {
+            try {
+                val req = Request.Builder().url((endpoint + host).toHttpUrl()).header("Accept", "application/dns-json").build()
+                dohClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use
+                    val ips = Patterns.DOH_IPV4.findAll(res.body?.string().orEmpty()).map { it.groupValues[1] }.distinct()
+                        .mapNotNull { ip -> ip.split('.').map { it.toInt() }.takeIf { p -> p.size == 4 && p.all { it in 0..255 } } }
+                        .map { p -> InetAddress.getByAddress(host, ByteArray(4) { p[it].toByte() }) }.toList()
+                    if (ips.isNotEmpty()) return ips
+                }
+            } catch (_: Exception) { }
+        }
+        return InetAddress.getAllByName(host).toList()
+    }
 
     fun get(url: HttpUrl, referer: HttpUrl?, redirects: Int = 3): Page {
         if (!url.isHttps) throw IOException("HTTPS gerekli")
-        val response = fetch(url, referer)
+        val errors = mutableListOf<String>()
+        var response: Response? = null
+        for (ip in resolve(url.host).take(3)) {
+            try { response = fetch(url, referer, ip); break }
+            catch (e: IOException) { errors += "${ip.hostAddress}: ${e.message}" }
+        }
+        response ?: throw IOException(errors.joinToString(" | ").ifEmpty { "${url.host}: adres bulunamadı" })
         if (response.status in 300..399 && redirects > 0) {
             val next = response.header("location")?.let { url.resolve(it) }
             if (next != null && next.isHttps) return get(next, url, redirects - 1)
@@ -37,15 +79,35 @@ object SplitTls {
         fun header(name: String) = headers[name]
     }
 
-    private fun fetch(url: HttpUrl, referer: HttpUrl?): Response {
+    /** Default system trust, but remembers the presented certificate for error messages. */
+    private class RecordingTrust : X509TrustManager {
+        private val system = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(null as KeyStore?) }.trustManagers.filterIsInstance<X509TrustManager>().first()
+        var leaf: X509Certificate? = null
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = system.checkClientTrusted(chain, authType)
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+            leaf = chain.firstOrNull()
+            system.checkServerTrusted(chain, authType)
+        }
+        override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
+        fun describe() = leaf?.let { "sertifika: ${it.subjectX500Principal.name.take(80)}, veren: ${it.issuerX500Principal.name.take(80)}" } ?: "sertifika yok"
+    }
+
+    private fun fetch(url: HttpUrl, referer: HttpUrl?, ip: InetAddress): Response {
+        val trust = RecordingTrust()
+        try { return exchange(url, referer, ip, trust) }
+        catch (e: SSLException) { throw IOException("${e.message?.take(90)} (${trust.describe()})", e) }
+    }
+
+    private fun exchange(url: HttpUrl, referer: HttpUrl?, ip: InetAddress, trust: RecordingTrust): Response {
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 7000)
+            socket.connect(InetSocketAddress(ip, url.port), 7000)
             socket.soTimeout = 10000
             socket.tcpNoDelay = true
             val input = socket.getInputStream()
             val output = socket.getOutputStream()
 
-            val engine = SSLContext.getInstance("TLS").apply { init(null, null, null) }
+            val engine = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
                 .createSSLEngine(url.host, url.port) // peer host -> SNI
             engine.useClientMode = true
             val session = engine.session
