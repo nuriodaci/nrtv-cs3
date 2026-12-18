@@ -175,8 +175,31 @@ private fun checkPatterns() {
     println("PASS: ${Patterns.all.size} regex Android (ICU) kurallarına uygun")
 }
 
+private fun checkChannelArtwork() {
+    val origin = "https://tv.example/".toHttpUrl()
+    val title = "Çağrı TV & Haber + #HD"
+    val stations = Site.values().map { site -> Station(site, "test", title, origin, origin) }
+    val backgrounds = stations.map { station ->
+        val url = station.artworkUrl().toHttpUrl()
+        check(url.isHttps && url.host == "placehold.co")
+        check(url.pathSegments.first() == "400x600" && url.pathSegments.last() == "FFFFFF.png")
+        val source = if (station.site == Site.SELCUKSPORT) "SELCUK" else station.site.name
+        check(url.queryParameter("text") == "$source\\n$title")
+        check(url.queryParameter("font") == "roboto")
+        check(url.queryParameterNames == setOf("text", "font") && url.fragment == null)
+        check(station.copy(id = "new", page = origin.resolve("/other")!!).artworkUrl() == url.toString())
+        check(station.copy(title = "Other TV").artworkUrl() != url.toString())
+        url.pathSegments[1]
+    }
+    check(backgrounds.toSet().size == stations.size)
+    val multiLine = stations.first().copy(title = "  Çağrı\\nTV\\nHaber  ")
+    check(multiLine.artworkUrl().toHttpUrl().queryParameter("text") == "SELCUK\\nÇağrı TV Haber")
+    println("PASS: channel artwork format, encoding, distinct colors, and stable cache URLs")
+}
+
 fun main(args: Array<String>) = runBlocking {
     checkPatterns()
+    checkChannelArtwork()
     checkInterceptor()
     checkKool()
     checkInat()

@@ -12,7 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import okhttp3.Interceptor
 import java.io.IOException
 
-private const val CHANNEL_ICON = "https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/output/imagegen/nrtv.png"
+private const val NRTV_LOGO = "https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/output/imagegen/nrtv.png"
 
 @CloudstreamPlugin
 class NrtvPlugin : BasePlugin() {
@@ -31,7 +31,7 @@ class Nrtv(private val catalog: Catalog) : MainAPI() {
 
     private fun card(ch: Station, includeSource: Boolean = false) = newLiveSearchResponse(
         if (includeSource) "${ch.title} · ${ch.site.name}" else ch.title, ch.key, fix = false
-    ) { posterUrl = CHANNEL_ICON }
+    ) { posterUrl = ch.artworkUrl() }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return newHomePageResponse(request, emptyList(), hasNext = false)
@@ -56,8 +56,8 @@ class Nrtv(private val catalog: Catalog) : MainAPI() {
     override suspend fun load(url: String): LoadResponse? {
         val ch = catalog.station(url) ?: return null
         return newLiveStreamLoadResponse(ch.title, ch.key, ch.key) {
-            posterUrl = CHANNEL_ICON
-            logoUrl = CHANNEL_ICON
+            posterUrl = ch.artworkUrl()
+            logoUrl = NRTV_LOGO
             plot = "${ch.site.name} · Canlı TV"
         }
     }

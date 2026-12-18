@@ -8,7 +8,9 @@ CloudStream için canlı TV eklentisi.
 
 ## Kurulum
 
-CloudStream → **Ayarlar → Uzantılar → Depo ekle** bölümüne şu adresi yapıştır:
+[**CloudStream'e ekle**](cloudstreamrepo://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/repo.json)
+
+Bağlantı açılmazsa CloudStream → **Ayarlar → Uzantılar → Depo ekle** bölümüne şu adresi yapıştır:
 
 ```
 https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/repo.json
