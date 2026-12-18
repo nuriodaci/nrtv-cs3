@@ -32,9 +32,13 @@ class Nrtv(private val catalog: Catalog) : MainAPI() {
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val channels = if (page > 1) emptyList() else try {
+        if (page > 1) return newHomePageResponse(request, emptyList(), hasNext = false)
+        val channels = try {
             catalog.stations(Site.valueOf(request.data)).map { card(it) }
-        } catch (_: IOException) { emptyList() }
+        } catch (e: IOException) {
+            // Show the reason instead of an empty row, so problems can be reported.
+            throw ErrorLoadingException("${request.name}: ${e.message}")
+        }
         return newHomePageResponse(request, channels, hasNext = false)
     }
 

@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Protocol
@@ -170,7 +171,22 @@ fun main(args: Array<String>) = runBlocking {
         check(runCatching { Wpng.decode(bad) }.isFailure)
         println("PASS: tampered segment rejected")
     }
+    // Connection failure -> fallback is used; the fallback's page is returned.
+    run {
+        var used = false
+        val dead = "https://127.0.0.1:1/".toHttpUrl()
+        val page = Web { u, _ -> used = true; Page(u, "ok".encodeToByteArray()) }.get(dead, null)
+        check(used && page.text() == "ok")
+        println("PASS: connection failure retried with split TLS")
+    }
     if (args.contains("--live")) {
+        // The development network blocks the entry host like the phone's ISP: plain TLS must fail,
+        // SSLEngine split TLS must succeed. Shows the fallback is actually what makes it work.
+        val entry = Site.SELCUKSPORT.entry.toHttpUrl()
+        val plain = runCatching { Web { _, _ -> throw IOException("fallback disabled") }.get(entry, null) }
+        val split = runCatching { SplitTls.get(entry, null) }
+        println("ENTRY plain TLS: ${if (plain.isSuccess) "OK (engel yok)" else "engelli -> " + plain.exceptionOrNull()?.message?.take(60)}")
+        println("ENTRY split TLS (SSLEngine): ${split.map { "OK " + it.bytes.size + " bayt, 'Site Giriş' var: " + fold(it.text()).contains("site giris") }.getOrElse { "FAILED " + it.message }}")
         val live = Catalog(Web())
         for (site in Site.values()) {
             try {

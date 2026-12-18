@@ -37,27 +37,36 @@ data class Page(val url: HttpUrl, val bytes: ByteArray) {
 fun interface Fetch { fun get(url: HttpUrl, referer: HttpUrl?): Page }
 fun HttpUrl.root(): HttpUrl = resolve("/")!!
 
-class Web : Fetch {
+/** A real HTTP answer from the server (403, 404...). Not retried with SplitTls. */
+class HttpStatusException(message: String) : IOException(message)
+
+class Web(private val fallback: (HttpUrl, HttpUrl?) -> Page = SplitTls::get) : Fetch {
     private val http = OkHttpClient.Builder().connectTimeout(7, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS).followSslRedirects(false).build()
-    private val retryEntry by lazy { http.newBuilder().socketFactory(EntrySockets).build() }
 
+    // Connection-level failure (ISP reset during TLS, Android may report it as SSLException):
+    // retry once with the first TLS record split into two TCP segments.
     override fun get(url: HttpUrl, referer: HttpUrl?): Page {
         try {
-            return request(http, url, referer)
+            return request(url, referer)
+        } catch (e: HttpStatusException) {
+            throw e
         } catch (e: IOException) {
-            if (url.toString() != Site.SELCUKSPORT.entry ||
-                generateSequence<Throwable>(e) { it.cause }.none { it is java.net.SocketException && it.message.orEmpty().contains("reset", true) }) throw e
-            return request(retryEntry, url, referer)
+            try {
+                return fallback(url, referer)
+            } catch (second: IOException) {
+                second.addSuppressed(e)
+                throw IOException("${url.host}: ${e.message} / bölünmüş TLS: ${second.message}", second)
+            }
         }
     }
 
-    private fun request(client: OkHttpClient, url: HttpUrl, referer: HttpUrl?): Page {
-        if (!url.isHttps) throw IOException("HTTPS gerekli")
+    private fun request(url: HttpUrl, referer: HttpUrl?): Page {
+        if (!url.isHttps) throw HttpStatusException("HTTPS gerekli")
         val req = Request.Builder().url(url).header("User-Agent", UA).header("Accept-Language", "tr-TR,tr;q=0.9")
         if (referer != null) req.header("Referer", referer.toString())
-        client.newCall(req.build()).execute().use { res ->
-            if (!res.isSuccessful) throw IOException("${url.host}: HTTP ${res.code}")
+        http.newCall(req.build()).execute().use { res ->
+            if (!res.isSuccessful) throw HttpStatusException("${url.host}: HTTP ${res.code}")
             val source = res.body?.source() ?: throw IOException("Boş yanıt")
             if (source.request(4L * 1024 * 1024 + 1)) throw IOException("Yanıt çok büyük")
             return Page(res.request.url, source.readByteArray())

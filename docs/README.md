@@ -40,7 +40,7 @@ Derleme testlerden önce paketi yeniler. Hatalı bir testten sonra üretilen pak
 |---|---|
 | [NrtvPlugin.kt](../src/NrtvPlugin.kt) | Eklenti kaydı, ana sayfa, arama, kanal ayrıntıları ve oynatıcı bağlantısı |
 | [Catalog.kt](../src/Catalog.kt) | Kaynak keşfi, kanal kimliği, önbellek, HLS kontrolü |
-| [EntrySocket.kt](../src/EntrySocket.kt) | Selçuk giriş isteğinin bağlantı sıfırlanması durumundaki yeniden denemesi |
+| [SplitTls.kt](../src/SplitTls.kt) | Bağlantı seviyesinde başarısız olan sayfa isteğini, ilk TLS kaydını iki TCP parçasına bölerek bir kez yeniden dener (ISS engeli). SSLEngine kullanır; Android'de socket sarmalayıcı çalışmaz çünkü Conscrypt doğrudan dosya tanımlayıcısına yazar |
 | [SelcukConfig.kt](../src/SelcukConfig.kt) | Oynatıcı yapılandırmasının okunması |
 | [SelcukInterceptor.kt](../src/SelcukInterceptor.kt) | Oynatıcı yanıtının türünü belirleme ve dönüştürme |
 | [Wpng.kt](../src/Wpng.kt) | Cihazdaki Kotlin WPNG v5 çözücüsü |
