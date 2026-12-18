@@ -10,6 +10,7 @@
 *.log
 *.tmp
 *.html
+!/site/index.html
 *.jar
 *.aar
 *.dex
