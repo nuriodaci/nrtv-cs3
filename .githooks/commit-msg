@@ -1,0 +1,34 @@
+#!/usr/bin/env python
+"""Check the commit message and README files in the Git index, not the working tree."""
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+# Include short names, but don't match the ending of words like "kanallarda".
+SOURCE = re.compile(r"kool|selcuk|mahsun|ardaspor|(?<![a-z])arda(?![a-z])")
+
+
+def check(label, data):
+    text = unicodedata.normalize("NFD", data.decode("utf-8").casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c)).replace("ı", "i")
+    for number, line in enumerate(text.splitlines(), 1):
+        if SOURCE.search(line):
+            sys.exit(f"{label}:{number}: Yayın kaynağı adı kullanmayın.")
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+message = Path(sys.argv[1]).read_bytes()
+# With -m/-F Git preserves lines starting with '#'; an editor adds status comments.
+if os.environ.get("GIT_EDITOR") != ":":
+    message = subprocess.check_output(["git", "stripspace", "--strip-comments"], input=message)
+check("Commit", message)
+paths = git("ls-files", "-z", "--", ":(glob,icase)**/readme", ":(glob,icase)**/readme.*")
+for path in paths.decode("utf-8").split("\0"):
+    if path:
+        check(path, git("show", ":" + path))

@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OWNER_REPO = "nuriodaci/nrtv-cs3"
 RAW = f"https://raw.githubusercontent.com/{OWNER_REPO}/main"
+ICON = f"{RAW}/output/imagegen/nrtv.png"
 
 
 def main():
@@ -30,7 +31,7 @@ def main():
         "repositoryUrl": f"https://github.com/{OWNER_REPO}",
         "language": "tr",
         "tvTypes": ["Live"],
-        "iconUrl": None,
+        "iconUrl": ICON,
         "fileSize": len(data),
         "fileHash": "sha256-" + hashlib.sha256(data).hexdigest(),
     }]
@@ -38,7 +39,7 @@ def main():
         "name": "NRTV",
         "description": "NRTV CloudStream eklentisi",
         "manifestVersion": 1,
-        "iconUrl": None,
+        "iconUrl": ICON,
         "pluginLists": [f"{RAW}/plugins.json"],
     }
     for name, value in (("plugins.json", plugins), ("repo.json", repo)):

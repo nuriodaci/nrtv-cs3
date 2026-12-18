@@ -2,7 +2,7 @@
   "name": "NRTV",
   "description": "NRTV CloudStream eklentisi",
   "manifestVersion": 1,
-  "iconUrl": null,
+  "iconUrl": "https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/output/imagegen/nrtv.png",
   "pluginLists": [
     "https://raw.githubusercontent.com/nuriodaci/nrtv-cs3/main/plugins.json"
   ]

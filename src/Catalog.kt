@@ -19,10 +19,11 @@ import org.jsoup.nodes.Document
 const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 const val CATALOG = "https://nrtv.invalid"
 
-enum class Site(val entry: String, val label: String) {
+enum class Site(val entry: String, val label: String? = null) {
     SELCUKSPORT("https://www.selcuksportshd.is/", "site giris"),
     ARDASPOR("https://ardaspor.live/", "ardaspor canli mac girisi"),
-    MAHSUNSPORTS("https://mahsunsports.com/", "canli mac girisi")
+    MAHSUNSPORTS("https://mahsunsports.com/", "canli mac girisi"),
+    KOOL("https://kool.ws/")
 }
 
 // Persist the channel identity, not a short-lived site or CDN URL.
@@ -34,7 +35,10 @@ data class Page(val url: HttpUrl, val bytes: ByteArray) {
     fun text() = bytes.toString(Charsets.UTF_8)
     fun doc(): Document = Jsoup.parse(text(), url.toString())
 }
-fun interface Fetch { fun get(url: HttpUrl, referer: HttpUrl?): Page }
+fun interface Fetch {
+    fun get(url: HttpUrl, referer: HttpUrl?): Page
+    fun playlist(url: HttpUrl, referer: HttpUrl, site: Site): Page = get(url, referer)
+}
 fun HttpUrl.root(): HttpUrl = resolve("/")!!
 
 /** A real HTTP answer from the server (403, 404...). Not retried with SplitTls. */
@@ -47,6 +51,7 @@ class Web(private val fallback: (HttpUrl, HttpUrl?) -> Page = SplitTls::get) : F
     // Connection-level failure (ISP reset during TLS, Android may report it as SSLException):
     // retry once with the first TLS record split into two TCP segments.
     override fun get(url: HttpUrl, referer: HttpUrl?): Page {
+        if (!url.isHttps) throw HttpStatusException("HTTPS gerekli")
         try {
             return request(url, referer)
         } catch (e: HttpStatusException) {
@@ -61,8 +66,11 @@ class Web(private val fallback: (HttpUrl, HttpUrl?) -> Page = SplitTls::get) : F
         }
     }
 
+    // KOOL sometimes resolves to a plain HTTP playlist. Keep all API and page requests HTTPS-only.
+    override fun playlist(url: HttpUrl, referer: HttpUrl, site: Site): Page =
+        if (site == Site.KOOL && !url.isHttps) request(url, referer) else get(url, referer)
+
     private fun request(url: HttpUrl, referer: HttpUrl?): Page {
-        if (!url.isHttps) throw HttpStatusException("HTTPS gerekli")
         val req = Request.Builder().url(url).header("User-Agent", UA).header("Accept-Language", "tr-TR,tr;q=0.9")
         if (referer != null) req.header("Referer", referer.toString())
         http.newCall(req.build()).execute().use { res ->
@@ -131,18 +139,24 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
         return stations(site, force).find { it.id == u.pathSegments[1] }
     }
 
-    private fun discover(site: Site): List<Station> {
+    private fun landingPage(site: Site): Page {
+        val labelText = requireNotNull(site.label)
         val entry = web.get(site.entry.toHttpUrl(), null)
         val target = entry.doc().select("a[href]").firstNotNullOfOrNull { link ->
             val label = fold(link.text() + " " + link.select("img[alt]").attr("alt"))
-            if (!label.contains(site.label)) return@firstNotNullOfOrNull null
+            if (!label.contains(labelText)) return@firstNotNullOfOrNull null
             entry.url.resolve(link.attr("href"))?.takeIf { it.isHttps && it.host != entry.url.host }
         } ?: throw IOException("$site: giriş bağlantısı bulunamadı")
-        val home = web.get(target, entry.url)
-        val doc = home.doc()
-        val origin = home.url.root()
+        return web.get(target, entry.url)
+    }
+
+    private fun discover(site: Site): List<Station> {
         return when (site) {
+            Site.KOOL -> Kool.stations(web)
             Site.SELCUKSPORT -> {
+                val home = landingPage(site)
+                val doc = home.doc()
+                val origin = home.url.root()
                 val tab = doc.select("a[href^=#]").firstOrNull { fold(it.text()) == "7/24 tv" }
                     ?.attr("href")?.removePrefix("#") ?: throw IOException("7/24 TV bulunamadı")
                 doc.getElementById(tab)?.select("a[data-url]")?.mapNotNull { a ->
@@ -151,12 +165,16 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
                     Station(site, id, a.select(".name").text(), page, origin)
                 }.orEmpty()
             }
-            Site.ARDASPOR -> doc.select("[data-category=TV] a.match-item[href]").mapNotNull { a ->
-                val page = home.url.resolve(a.attr("href")) ?: return@mapNotNull null
-                val title = a.attr("data-title").trim().ifBlank { a.select(".team-name").text() }
-                Station(site, page.pathSegments.lastOrNull { it.isNotEmpty() } ?: return@mapNotNull null, title, page, origin)
+            Site.ARDASPOR -> {
+                val home = landingPage(site)
+                val origin = home.url.root()
+                home.doc().select("[data-category=TV] a.match-item[href]").mapNotNull { a ->
+                    val page = home.url.resolve(a.attr("href")) ?: return@mapNotNull null
+                    val title = a.attr("data-title").trim().ifBlank { a.select(".team-name").text() }
+                    Station(site, page.pathSegments.lastOrNull { it.isNotEmpty() } ?: return@mapNotNull null, title, page, origin)
+                }
             }
-            Site.MAHSUNSPORTS -> mahsunList(doc, home.url)
+            Site.MAHSUNSPORTS -> landingPage(site).let { mahsunList(it.doc(), it.url) }
         }
     }
 
@@ -185,6 +203,8 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
 
     suspend fun resolve(key: String): Stream = withContext(Dispatchers.IO) {
         val ch = station(key) ?: throw IOException("Kanal bulunamadı")
+        // KOOL resolves a fresh stream by stable ID; refreshing all catalogue pages cannot repair it.
+        if (ch.site == Site.KOOL) return@withContext resolveOnce(ch)
         try { resolveOnce(ch) } catch (_: IOException) {
             // A domain may have changed between opening the catalogue and pressing play.
             resolveOnce(station(key, true) ?: throw IOException("Kanal artık listede yok"))
@@ -194,6 +214,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
     private fun resolveOnce(ch: Station): Stream {
         val ref = if (ch.site == Site.SELCUKSPORT) ch.page.root() else ch.origin
         val urls = when (ch.site) {
+            Site.KOOL -> listOf(Kool.resolve(web, ch))
             Site.ARDASPOR -> listOf(ardaSource(ch))
             Site.MAHSUNSPORTS -> {
                 val player = web.get(ch.page, ch.origin).text()
@@ -208,7 +229,8 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
             }
         }
         for (url in urls.distinct()) {
-            val body = try { web.get(url, ref).text() } catch (_: IOException) { continue }
+            val body = try { web.playlist(url, ref, ch.site).text() } catch (_: IOException) { continue }
+            if (ch.site == Site.KOOL && (body.contains("#EXT-X-ENDLIST") || body.contains("#EXT-X-PLAYLIST-TYPE:VOD"))) continue
             if (body.removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U") &&
                 (body.contains("#EXTINF:") || body.contains("#EXT-X-STREAM-INF:"))) return Stream(url, ref, ch.site)
         }

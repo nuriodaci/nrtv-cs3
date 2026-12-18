@@ -13,9 +13,11 @@ Bu depo yalnızca standart Android CloudStream için NRTV eklentisini içerir. A
 3. Dosyayı bu klasöre kopyala. Güncellerken eskisinin üzerine yaz; ikinci bir NRTV kopyası bırakma.
 4. CloudStream’i tamamen kapatıp aç. Kaynaklarda **NRTV**’yi seç. Gerekirse Türkçe dilini ve canlı TV türünü etkinleştir.
 
-Selçuk’un özel biçimli parçalarını yalnızca uygulamanın dahili oynatıcısı dönüştürür. Harici oynatıcı, indirme ve Chromecast bu sürümün hedefi değil. Paket imzasızdır; güvendiğin bir kopyayı kullan.
+Bazı yayınlardaki özel biçimli video parçalarını yalnızca uygulamanın dahili oynatıcısı dönüştürür. Harici oynatıcı, indirme ve Chromecast bu sürümün hedefi değil. Paket imzasızdır; güvendiğin bir kopyayı kullan.
 
 ## Geliştirme
+
+README dosyalarında ve commit mesajlarında yayın kaynağı adlarını kullanma. Yeni bir klonda otomatik denetimi etkinleştirmek için `git config --local core.hooksPath .githooks` çalıştır.
 
 Komutları bu deponun kökünde çalıştır. JDK 17+ (JDK 21 ile denendi), Python 3.10+ ve ilk derlemede internet gerekir. Android SDK gerekmez.
 
@@ -28,7 +30,7 @@ python tools/check_package.py
 
 - `python build.py`: sadece derle.
 - `python build.py --test`: derle, yapay HTTP yanıtları ile kategori, önbellek, sunucu yedeği ve parça yönlendirme testlerini çalıştır. Canlı kaynaklara istek göndermez.
-- `python build.py --test --live`: gerçek ağda üç kategoriyi, ilk kanalların HLS listelerini ve ilk dört Selçuk kanalından birer parçayı dener. **Çıktıda FAILED ara**; canlı hatalar yakalandığı için sıfır çıkış kodu tek başına başarı sayılmaz.
+- `python build.py --test --live`: gerçek ağda dört kategoriyi, ilk kanalların HLS listelerini ve seçili dört kanaldan birer video parçasını dener. **Çıktıda FAILED ara**; canlı hatalar yakalandığı için sıfır çıkış kodu tek başına başarı sayılmaz.
 - `python build.py --test --fixtures fixtures`: yerel referans kaydıyla test eder. Kayıtlar repoda yoktur. [Beklenen dosyalar](WPNG.md).
 - `python tools/check_package.py`: arşiv, manifest, DEX ve giriş sınıfını çevrimdışı kontrol eder. Telefonda çalıştığını kanıtlamaz.
 
@@ -41,8 +43,6 @@ Derleme testlerden önce paketi yeniler. Hatalı bir testten sonra üretilen pak
 | [NrtvPlugin.kt](../src/NrtvPlugin.kt) | Eklenti kaydı, ana sayfa, arama, kanal ayrıntıları ve oynatıcı bağlantısı |
 | [Catalog.kt](../src/Catalog.kt) | Kaynak keşfi, kanal kimliği, önbellek, HLS kontrolü |
 | [SplitTls.kt](../src/SplitTls.kt) | Bağlantı seviyesinde başarısız olan sayfa isteğini, ilk TLS kaydını iki TCP parçasına bölerek bir kez yeniden dener (ISS engeli). SSLEngine kullanır; Android'de socket sarmalayıcı çalışmaz çünkü Conscrypt doğrudan dosya tanımlayıcısına yazar |
-| [SelcukConfig.kt](../src/SelcukConfig.kt) | Oynatıcı yapılandırmasının okunması |
-| [SelcukInterceptor.kt](../src/SelcukInterceptor.kt) | Oynatıcı yanıtının türünü belirleme ve dönüştürme |
 | [Wpng.kt](../src/Wpng.kt) | Cihazdaki Kotlin WPNG v5 çözücüsü |
 | [Test.kt](../test/Test.kt) | JVM testleri |
 | [wpng.mjs](../reference/wpng.mjs) | Bağımsız karşılaştırma aracı; eklentinin içine girmez |
@@ -53,7 +53,7 @@ CloudStream depo adresi `repo.json` → `plugins.json` → GitHub release dosyas
 
 1. [Bakım rehberini](BAKIM.md) kullanarak değişikliği ve varsa yeni testi ekle.
 2. [manifest.json](../manifest.json) içindeki sayısal `version` değerini artır (ör. 1 → 2). Giriş sınıfı Kotlin paket ve sınıf adıyla aynı kalmalı.
-3. Son derlemeyi yap ve testleri çalıştır: `python build.py --test`, `python tools/check_package.py`. Gerçek Android cihazda üç kategoriyi, aramayı ve kanal değiştirmeyi dene.
+3. Son derlemeyi yap ve testleri çalıştır: `python build.py --test`, `python tools/check_package.py`. Gerçek Android cihazda dört kategoriyi, aramayı ve kanal değiştirmeyi dene.
 4. `python tools/make_repo.py` çalıştır. `plugins.json` yeni sürüm etiketini (`vN`) ve dosya özetini alır. **Bundan sonra yeniden derleme yapma**; her derleme farklı bir dosya üretir.
 5. `dist/NRTV.cs3`, `manifest.json`, `plugins.json` dosyalarını birlikte commit et, `vN` etiketini oluştur ve `main` ile etiketi gönder.
 6. GitHub'da `vN` etiketiyle bir release oluştur ve **aynı** `dist/NRTV.cs3` dosyasını `NRTV.cs3` adıyla ekle.

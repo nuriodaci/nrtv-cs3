@@ -53,6 +53,64 @@ private class Fixture : Fetch {
     }
 }
 
+private suspend fun checkKool() {
+    val origin = Site.KOOL.entry.toHttpUrl()
+    val cursors = mutableListOf<String?>()
+    var nextPage = """{"items":[
+        {"id":"1","name":"A TV","type":"live","tags":["Turkey"],"url":"https://kool.ws/live/play/1"},
+        {"id":"9","name":"Z TV","type":"live","tags":["Turkey"],"url":"https://kool.ws/live/play/9"}
+    ],"nextCursor":null}"""
+    var live = true
+    var end = ""
+    var resolves = 0
+    val catalog = Catalog(Fetch { url, ref ->
+        check(ref == origin)
+        val result = when (url.encodedPath) {
+            "/live/catalog/live/channels.json" -> {
+                check(url.isHttps && url.host == origin.host)
+                check(url.queryParameter("sort") == "name" && url.queryParameter("filter[group]") == "Turkey")
+                val cursor = url.queryParameter("cursor")
+                cursors += cursor
+                if (cursor == null) """{"items":[
+                    {"id":"1","name":"A TV","type":"live","tags":["Turkey"],"url":"https://kool.ws/live/play/1"},
+                    {"id":"2","name":"Film","type":"movie","tags":["Turkey"],"url":"https://kool.ws/live/play/2"},
+                    {"id":"3","name":"Dizi","type":"series","tags":["Turkey"],"url":"https://kool.ws/live/play/3"},
+                    {"id":"4","name":"Other","type":"live","tags":["Italy"],"url":"https://kool.ws/live/play/4"},
+                    {"id":"5","name":"VOD","type":"live","tags":["Turkey"],"url":"https://kool.ws/vod/play/5"}
+                ],"nextCursor":"300"}""" else nextPage
+            }
+            "/live/resolve" -> {
+                check(url.queryParameter("url") == "https://kool.ws/live/play/9")
+                resolves++
+                """{"url":"http://media.example/$resolves.m3u8","format":"hls","live":$live}"""
+            }
+            "/$resolves.m3u8" -> {
+                check(live && url.host == "media.example")
+                "#EXTM3U\n#EXTINF:6,\npart.ts\n$end"
+            }
+            else -> error("unexpected KOOL request: $url")
+        }
+        Page(url, result.encodeToByteArray())
+    })
+    val rows = catalog.stations(Site.KOOL)
+    check(rows.map { it.title } == listOf("A TV", "Z TV"))
+    val key = rows.last().key
+    check(key == "$CATALOG/KOOL/9")
+    repeat(2) { check(catalog.resolve(key).url.encodedPath == "/${it + 1}.m3u8") }
+    end = "#EXT-X-ENDLIST"
+    check(runCatching { catalog.resolve(key) }.exceptionOrNull() is IOException)
+    live = false
+    end = ""
+    check(runCatching { catalog.resolve(key) }.exceptionOrNull() is IOException)
+    check(cursors == listOf(null, "300"))
+    for (bad in listOf("""{"items":[],"nextCursor":"300"}""", "<html>error</html>")) {
+        nextPage = bad
+        check(runCatching { catalog.stations(Site.KOOL, true) }.exceptionOrNull() is IOException)
+        check(catalog.stations(Site.KOOL) == rows)
+    }
+    println("PASS: KOOL Turkey A-Z, live only, pagination, cache, fresh HLS")
+}
+
 private fun checkInterceptor() {
     val ts = ByteArray(188*4) { if (it%188==0) 0x47 else 0 }
     val png = byteArrayOf(-119,80,78,71,13,10,26,10,0)
@@ -120,14 +178,19 @@ private fun checkPatterns() {
 fun main(args: Array<String>) = runBlocking {
     checkPatterns()
     checkInterceptor()
+    checkKool()
     val fetch=Fixture()
     var clock=0L
     val catalog=Catalog(fetch) { clock }
-    val expected=listOf("https://cdn.example/live/tv/playlist.m3u8", "https://a.example/one.m3u8", "https://good.example/live/androstreamliveabc.m3u8")
-    Site.values().forEachIndexed { index,site ->
+    val expected = mapOf(
+        Site.SELCUKSPORT to "https://cdn.example/live/tv/playlist.m3u8",
+        Site.ARDASPOR to "https://a.example/one.m3u8",
+        Site.MAHSUNSPORTS to "https://good.example/live/androstreamliveabc.m3u8"
+    )
+    for ((site, url) in expected) {
         val station=catalog.stations(site).single()
         check(station.title=="TV 1")
-        check(catalog.resolve(station.key).url.toString()==expected[index])
+        check(catalog.resolve(station.key).url.toString()==url)
         check(fetch.calls.count { it==site.entry }==1)
     }
     val key=catalog.stations(Site.ARDASPOR).single().key
@@ -178,6 +241,16 @@ fun main(args: Array<String>) = runBlocking {
         val page = Web { u, _ -> used = true; Page(u, "ok".encodeToByteArray()) }.get(dead, null)
         check(used && page.text() == "ok")
         println("PASS: connection failure retried with split TLS")
+    }
+    if (args.contains("--live-kool")) {
+        val live = Catalog(Web())
+        val channels = live.stations(Site.KOOL)
+        println("KOOL: ${channels.size} channels, ${channels.first().title} ... ${channels.last().title}")
+        for (name in listOf("24", "TRT 1")) {
+            val channel = channels.first { it.title.substringBefore(" (") == name }
+            val stream = live.resolve(channel.key)
+            println("PASS: KOOL ${channel.title} live HLS (${stream.url.scheme})")
+        }
     }
     if (args.contains("--live")) {
         // The development network blocks the entry host like the phone's ISP: plain TLS must fail,

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="output/imagegen/nrtv.png" alt="NRTV" width="160">
+</p>
+
 # NRTV
 
 CloudStream için canlı TV eklentisi.

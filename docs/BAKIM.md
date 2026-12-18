@@ -33,6 +33,7 @@ Anahtar değiştiğinde aynı değeri `reference/wpng.mjs → deriveK1()` içind
 
 ## Diğer kategoriler
 
+- **KOOL:** `kool.ws/#/channels` sayfasındaki **Live TV → Turkey → A-Z** seçiminin JSON istekleri kullanılır. `Kool.stations()` her sayfada `filter[group]=Turkey` ve `sort=name` gönderir, `nextCursor` bitene kadar devam eder. Yalnızca Türkiye etiketli `live` kayıtları alınır; film ve dizi kataloğu okunmaz. `Kool.resolve()` her oynatmada yeni bir canlı HLS adresi ister. Bazı yayın listeleri HTTP kullanır; katalog ve çözümleme istekleri HTTPS kalır. Android ağ politikası HTTP'yi engellerse bu kanallar açılmayabilir.
 - **ARDASPOR:** `ardaspor.live` girişinden TV kategorisi okunur. Liste boşsa `discover()`, liste dolu ama kanal açılmıyorsa `ardaSource()` içindeki oynatıcı sayfası ve iframe zincirini kontrol et.
 - **MAHSUNSPORTS:** `mahsunsports.com` girişinden sonra kanal dizisi okunur. Veri betiğinin adı veya alanlar değiştiyse `mahsunList()`, sunucu listesi değiştiyse `resolveOnce()` ile başla.
 - **SELCUKSPORT:** sabit giriş `www.selcuksportshd.is`. Yalnızca 7/24 TV sekmesi kullanılır.

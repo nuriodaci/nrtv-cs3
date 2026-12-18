@@ -27,6 +27,8 @@ urls.update({
     'reflect.jar': jar('org.jetbrains.kotlin', 'kotlin-reflect', '1.6.10'),
     'annotations.jar': jar('org.jetbrains', 'annotations', '13.0'),
     'coroutines.jar': jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm', '1.8.0'),
+    # org.json is built into Android; use its API for compilation and JVM tests only.
+    'android-json.jar': jar('com.vaadin.external.google', 'android-json', '0.0.20131108.vaadin1'),
     'jsoup.jar': jar('org.jsoup', 'jsoup', '1.18.3'),
     'okhttp.jar': jar('com.squareup.okhttp3', 'okhttp', '4.12.0'),
     'okio.jar': jar('com.squareup.okio', 'okio-jvm', '3.6.0'),
@@ -67,7 +69,7 @@ def main():
         sys.exit('Dependency checksum mismatch: ' + ', '.join(k for k in digests if digests[k] != expected.get(k)))
     with zipfile.ZipFile(DEPS / 'cloudstream.aar') as aar:
         (DEPS / 'cloudstream.jar').write_bytes(aar.read('classes.jar'))
-    libs = [DEPS / (n + '.jar') for n in ('kotlin-stdlib','annotations','coroutines','jsoup','okhttp','okio','cloudstream')]
+    libs = [DEPS / (n + '.jar') for n in ('kotlin-stdlib','annotations','coroutines','android-json','jsoup','okhttp','okio','cloudstream')]
     tools = [DEPS / n for n in urls if n.startswith('kotlin-') or n in ('reflect.jar','annotations.jar','coroutines.jar')]
     plugin = BUILD / 'NRTV.jar'
     def compile_kt(dest, files, extra=()):
