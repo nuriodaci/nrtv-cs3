@@ -73,7 +73,10 @@ class Nrtv(private val catalog: Catalog) : MainAPI() {
         return true
     }
 
-    // Only Selçuk WPNG segments are converted, on the device, in pure Kotlin.
-    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? =
-        if (extractorLink.name == Site.SELCUKSPORT.name) SelcukInterceptor(Wpng::decode) else null
+    // Only sources with wrapped segments are converted, on the device, in pure Kotlin.
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? = when (extractorLink.name) {
+        Site.SELCUKSPORT.name -> SelcukInterceptor(Wpng::decode)
+        Site.PATRONSPOR.name -> PatronInterceptor()
+        else -> null
+    }
 }

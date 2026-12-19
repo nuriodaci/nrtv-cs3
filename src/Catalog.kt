@@ -13,6 +13,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.ByteString.Companion.decodeBase64
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 
@@ -23,6 +26,7 @@ enum class Site(val entry: String, val label: String? = null) {
     SELCUKSPORT("https://www.selcuksportshd.is/", "site giris"),
     ARDASPOR("https://ardaspor.live/", "ardaspor canli mac girisi"),
     MAHSUNSPORTS("https://mahsunsports.com/", "canli mac girisi"),
+    PATRONSPOR("https://patronspor.ch/canli/", "canli mac izle"),
     KOOL("https://kool.ws/"),
     INAT(Inat.SPORTS)
 }
@@ -81,7 +85,8 @@ class Web(private val fallback: (HttpUrl, HttpUrl?) -> Page = SplitTls::get) : F
 
     // Only the media playlist, never a catalogue or resolver, may use plain HTTP.
     override fun playlist(stream: Stream): Page {
-        if (stream.site == Site.INAT) {
+        if (stream.site == Site.INAT || stream.site == Site.PATRONSPOR) {
+            if (stream.site == Site.PATRONSPOR && !stream.url.isHttps) throw HttpStatusException("HTTPS gerekli")
             val req = Request.Builder().url(stream.url)
             stream.referer?.let { req.header("Referer", it.toString()) }
             stream.headers.forEach { (k, v) -> req.header(k, v) }
@@ -123,7 +128,12 @@ object Patterns {
     val BASE64 = Regex("[a-zA-Z0-9+/]{40,}={0,2}")
     val M3U8 = Regex("""https?://[^"'<>\s\\]+\.m3u8[^"'<>\s\\]*""")
     val DOH_IPV4 = Regex(""""data"\s*:\s*"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"""")
-    val all = listOf(SPACE, ID, NON_SLUG, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4)
+    /** `name: 'https://...'` in a script object, e.g. an endpoint map or player settings. */
+    val JS_URL = Regex("""\b(\w+)\s*:\s*["'](https://[^"'\s]+)["']""")
+    /** The path appended to `base + id` in a player script, e.g. `+ '/mono.m3u8'`. */
+    val STREAM_PATH = Regex("""\+\s*["'](/[^"'\s]*\.m3u8)["']""")
+    val all = listOf(SPACE, ID, NON_SLUG, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4,
+        JS_URL, STREAM_PATH)
 }
 
 fun fold(s: String) = s.lowercase(Locale.ROOT).replace("\u0307", "").replace('ı','i')
@@ -203,7 +213,46 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
                 }
             }
             Site.MAHSUNSPORTS -> landingPage(site).let { mahsunList(it.doc(), it.url) }
+            Site.PATRONSPOR -> patronList(landingPage(site))
         }
+    }
+
+    private fun scriptUrl(js: String, name: String) =
+        Patterns.JS_URL.findAll(js).firstOrNull { it.groupValues[1] == name }?.groupValues?.get(2)?.toHttpUrlOrNull()
+
+    // The 7/24 tab is filled by script: its data-tab value names the list endpoint in the page's script.
+    private fun patronList(home: Page): List<Station> {
+        val doc = home.doc()
+        val origin = home.url.root()
+        val tab = doc.select("[data-tab]").firstOrNull { fold(it.text()) == "7/24" }?.attr("data-tab")
+            ?: throw IOException("PATRONSPOR: 7/24 sekmesi bulunamadı")
+        val endpoint = doc.select("script:not([src])").firstNotNullOfOrNull { scriptUrl(it.data(), tab) }
+            ?: throw IOException("PATRONSPOR: 7/24 kanal listesi adresi bulunamadı")
+        val rows = try { JSONArray(web.get(endpoint, origin).text()) } catch (e: JSONException) {
+            throw IOException("PATRONSPOR: geçersiz kanal listesi", e)
+        }
+        return (0 until rows.length()).mapNotNull { i ->
+            val row = rows.optJSONObject(i) ?: return@mapNotNull null
+            val page = home.url.resolve(row.optString("URL").ifBlank { return@mapNotNull null }) ?: return@mapNotNull null
+            val id = page.queryParameter("id") ?: return@mapNotNull null
+            Station(Site.PATRONSPOR, id, row.optString("Mac").trim(), page, origin)
+        }
+    }
+
+    // The player page names the server lookup and the path; the CDN firewall needs browser-like headers.
+    private fun patronStream(ch: Station): Stream {
+        val player = web.get(ch.page, ch.origin).text()
+        val lookup = scriptUrl(player, "domainUrl") ?: throw IOException("PATRONSPOR: yayın sunucusu sorgusu bulunamadı")
+        val path = Patterns.STREAM_PATH.find(player)?.groupValues?.get(1)
+            ?: throw IOException("PATRONSPOR: yayın yolu bulunamadı")
+        val base = try { JSONObject(web.get(lookup, ch.origin).text()).optString("baseurl") } catch (_: JSONException) { "" }
+        val url = "${base.trimEnd('/')}/${ch.id}$path".toHttpUrlOrNull()?.takeIf { it.isHttps }
+            ?: throw IOException("PATRONSPOR: yayın sunucusu geçersiz")
+        val headers = mapOf(
+            "User-Agent" to UA, "Accept-Language" to "tr-TR,tr;q=0.9", "Origin" to ch.origin.toString().trimEnd('/'),
+            "Sec-Fetch-Site" to "cross-site", "Sec-Fetch-Mode" to "cors", "Sec-Fetch-Dest" to "empty"
+        )
+        return Stream(url, ch.origin, Site.PATRONSPOR, headers)
     }
 
     private fun mahsunList(doc: Document, home: HttpUrl): List<Station> {
@@ -243,6 +292,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
         val ref = if (ch.site == Site.SELCUKSPORT) ch.page.root() else ch.origin
         val urls = when (ch.site) {
             Site.INAT -> return validate(inat.resolve(ch))
+            Site.PATRONSPOR -> return validate(patronStream(ch))
             Site.KOOL -> listOf(Kool.resolve(web, ch))
             Site.ARDASPOR -> listOf(ardaSource(ch))
             Site.MAHSUNSPORTS -> {
@@ -267,7 +317,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
         val body = web.playlist(stream).text().removePrefix("\uFEFF").trimStart()
         if (!body.startsWith("#EXTM3U") || (!body.contains("#EXTINF:") && !body.contains("#EXT-X-STREAM-INF:")))
             throw IOException("Geçersiz HLS listesi")
-        if ((stream.site == Site.KOOL || stream.site == Site.INAT) &&
+        if (stream.site in listOf(Site.KOOL, Site.INAT, Site.PATRONSPOR) &&
             (body.contains("#EXT-X-ENDLIST") || body.contains("#EXT-X-PLAYLIST-TYPE:VOD")))
             throw IOException("Canlı yayın değil")
         return stream

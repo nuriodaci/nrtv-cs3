@@ -72,6 +72,14 @@ python tools/check_package.py
 - **ARDASPOR:** `ardaspor.live` girişinden TV kategorisi okunur. Liste boşsa `discover()`, liste dolu ama kanal açılmıyorsa `ardaSource()` içindeki oynatıcı sayfası ve iframe zincirini kontrol et.
 - **MAHSUNSPORTS:** `mahsunsports.com` girişinden sonra kanal dizisi okunur. Veri betiğinin adı veya alanlar değiştiyse `mahsunList()`, sunucu listesi değiştiyse `resolveOnce()` ile başla.
 - **SELCUKSPORT:** sabit giriş `www.selcuksportshd.is`. Yalnızca 7/24 TV sekmesi kullanılır.
+- **PATRONSPOR:** kodda yalnızca sabit giriş `patronspor.ch/canli/` bulunur. Sonraki bütün adresler her yenilemede sayfadan okunur:
+  1. **Canlı Maç İzle** bağlantısı güncel maç sayfasını verir (`landingPage()`).
+  2. Metni `7/24` olan sekmenin `data-tab` değeri, sayfa betiğindeki aynı anahtarlı liste adresini gösterir (`endpoints = { channels: 'https://…' }`). Liste, `Mac` ve `URL` alanlarını içeren bir JSON dizisidir (`patronList()`).
+  3. Oynatıcı sayfası (`ch.html?id=…`) içindeki `domainUrl` güncel `baseurl` değerini verir. Yayın adresi `{baseurl}{id}` ve betikteki `+ '/mono.m3u8'` ekinden oluşur (`patronStream()`).
+  4. CDN önündeki Cloudflare güvenlik duvarı `Referer`, `Sec-Fetch-Mode`, `Accept-Language` ve `User-Agent` başlıkları eksikse 403 döndürür. Bu başlıklar listeye ve video parçalarına `Stream.headers` ile aktarılır.
+  5. Video parçaları `.jpg` uzantılıdır: küçük bir JPEG başlığından sonra düz MPEG-TS gelir. `PatronInterceptor` ilk TS eşzamanlama baytını arayıp başlığı kırpar.
+
+  Liste boşsa sırayla buton metnini, sekme metnini ve betikteki adres anahtarını kontrol et. HLS 403 dönüyorsa yanıtın Cloudflare "blocked" sayfası olup olmadığına bak ve Chrome ağ kaydındaki başlıklarla karşılaştır. Liste geliyor ama görüntü yoksa parçanın ilk baytlarına bak. Doğrulama: `python build.py --test --live-patron`. Kanalların bir kısmı zaman zaman yayın dışı olabilir (HTTP 520); komut ancak hiçbir örnek oynamazsa hata verir.
 
 Kayıtlı kanal anahtarı `https://nrtv.invalid/SITE/kimlik` biçimindedir. Bu gerçek bir ağ adresi değildir. Favorilerin bozulmaması için alan adı değişimini kanal kimliğine yansıtma.
 

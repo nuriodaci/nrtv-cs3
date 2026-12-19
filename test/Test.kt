@@ -14,6 +14,7 @@ import okio.ByteString.Companion.encodeUtf8
 
 private class Fixture : Fetch {
     var domain = "a.example"
+    var patron = "p.example"
     val calls = mutableListOf<String>()
     override fun get(url: HttpUrl, referer: HttpUrl?): Page {
         calls += url.toString()
@@ -22,6 +23,7 @@ private class Fixture : Fetch {
             Site.SELCUKSPORT.entry -> return html("""<a href="https://ad.example"><img alt="Diğer Giriş"></a><a href="https://s.example"><img alt="Site Giriş"></a>""")
             Site.ARDASPOR.entry -> return html("""<a href="https://$domain/"><span>ArdaSpor Canlı Maç Girişi</span> GÜNCEL</a>""")
             Site.MAHSUNSPORTS.entry -> return html("""<a href="/#sports">Canlı Maç Girişi</a><a href="https://m.example">CANLI MAÇ GİRİŞİ</a>""")
+            Site.PATRONSPOR.entry -> return html("""<a href="https://ad.example/">Reklam</a><a href="https://$patron/" class="btn-gold"><span><i></i> Canlı Maç İzle</span></a>""")
         }
         if (url.encodedPath.endsWith(".m3u8")) {
             check(referer != null)
@@ -33,9 +35,18 @@ private class Fixture : Fetch {
                 domain -> html("""<div data-category="Futbol"><a class="match-item" href="/bad">ignore</a></div><div data-category="TV"><a class="match-item" href="/watch/one" data-title="TV 1"></a></div>""")
                 "s.example" -> html("""<a href="#new">7/24 TV</a><div id="new"><a data-url="https://player.example/x?id=tv#abc"><div class="name">TV 1</div></a><a data-url="Undefined channel.">bad</a></div>""")
                 "m.example" -> html("""<script src="https://list.example/script8.js?v=3"></script>""")
+                patron -> html("""<button data-tab="matches"><span>MAÇLAR</span></button><button data-tab="live"><i></i><span>7/24</span></button>
+                    <script>const endpoints = { matches: 'https://api.example/matches.php', live: 'https://api.example/live.php' };</script>""")
                 else -> error("unexpected site $url")
             }
             "/script8.js" -> html("""const matches=[{title:'No',url:'/x?id=bad'}]; const channels = [{title:'TV 1',url:'/event.html?id=androstreamliveabc'}];""")
+            "/live.php" -> {
+                check(referer.toString() == "https://$patron/")
+                html("""[{"Mac":"TV 1","URL":"\/ch.html?id=tv"},{"Mac":"No ID","URL":"\/ch.html"},{"Mac":" ","URL":"\/ch.html?id=blank"},{"Mac":"No URL"}]""")
+            }
+            "/ch.html" -> html("""<script>const CONFIG = { baseUrl: '', domainUrl: 'https://api.example/domain.php', p2p: 'wss://t.example' };
+                function getStreamUrl() { return currentBaseUrl + b + '/mono.m3u8' }</script>""")
+            "/domain.php" -> html("""{"baseurl":"https:\/\/cdn2.example\/live\/"}""")
             "/event.html" -> html("""this.baseurls=['https://bad.example/live/','https://good.example/live/'];""")
             "/watch/one" -> html("""<iframe id="playerFrame" src="/channel/watch/one"></iframe>""")
             "/channel/watch/one" -> html("""<iframe src="/loadstream.php?x=1&amp;id=2"></iframe>""")
@@ -133,6 +144,51 @@ private fun checkInterceptor() {
     }
     check(calls==1)
     println("PASS: interceptor leaves playlist/TS unchanged and routes PNG only")
+
+    // JPEG header, then TS. The header may contain 0x47 bytes that are not a TS start.
+    val header = byteArrayOf(-1,-40,-1,-64,0x47,0,0) + ByteArray(790) + byteArrayOf(-1,-39)
+    val wrapped = header + ts
+    val patron = OkHttpClient.Builder().addInterceptor(PatronInterceptor()).addInterceptor { c ->
+        Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .header("Content-Type", "image/jpeg").body(content.toResponseBody()).build()
+    }.build()
+    for (sample in listOf(list, ts, wrapped)) {
+        content = sample
+        patron.newCall(Request.Builder().url("https://media.example/part.jpg").build()).execute().use { r ->
+            check(r.body!!.bytes().contentEquals(if (sample === wrapped) ts else sample))
+            if (sample === wrapped) check(r.header("Content-Type") == "video/mp2t")
+        }
+    }
+    content = header + ByteArray(188 * 4)
+    check(runCatching { patron.newCall(Request.Builder().url("https://media.example/x").build()).execute() }.exceptionOrNull() is IOException)
+    println("PASS: JPEG-wrapped TS unwrapped, playlist/TS unchanged, non-TS rejected")
+}
+
+private suspend fun livePatron() {
+    val web = Web()
+    val catalog = Catalog(web)
+    val channels = catalog.stations(Site.PATRONSPOR)
+    println("PATRONSPOR: ${channels.size} channels, ${channels.take(4).joinToString { "${it.title} (${it.id})" }} ...")
+    val client = OkHttpClient.Builder().addInterceptor(PatronInterceptor()).build()
+    var passed = 0
+    for (ch in channels.take(5)) {
+        try {
+            val stream = catalog.resolve(ch.key)
+            val list = web.playlist(stream)
+            val part = list.text().lines().map { it.trim() }.last { it.isNotEmpty() && !it.startsWith("#") }
+            val req = Request.Builder().url(list.url.resolve(part)!!).header("Referer", stream.referer.toString())
+            stream.headers.forEach { (k, v) -> req.header(k, v) }
+            client.newCall(req.build()).execute().use { res ->
+                check(res.isSuccessful) { "HTTP ${res.code}" }
+                val ts = res.body!!.bytes()
+                check(ts.size % 188 == 0 && (ts.indices step 188).all { ts[it].toInt() == 0x47 })
+                println("PASS: PATRONSPOR ${ch.title}: ${stream.url.host} -> ${ts.size} TS bytes")
+                passed++
+            }
+        } catch (e: Exception) { println("LIVE PATRONSPOR ${ch.title}: FAILED ${e.message}") }
+    }
+    // Single channels can be off air; the source is broken only if none of the samples play.
+    check(passed > 0) { "PATRONSPOR: hiçbir örnek kanal oynatılamadı" }
 }
 
 /** Android's ICU regex rejects some patterns desktop Java accepts (e.g. a bare `}` or `]`).
@@ -209,7 +265,8 @@ fun main(args: Array<String>) = runBlocking {
     val expected = mapOf(
         Site.SELCUKSPORT to "https://cdn.example/live/tv/playlist.m3u8",
         Site.ARDASPOR to "https://a.example/one.m3u8",
-        Site.MAHSUNSPORTS to "https://good.example/live/androstreamliveabc.m3u8"
+        Site.MAHSUNSPORTS to "https://good.example/live/androstreamliveabc.m3u8",
+        Site.PATRONSPOR to "https://cdn2.example/live/tv/mono.m3u8"
     )
     for ((site, url) in expected) {
         val station=catalog.stations(site).single()
@@ -217,13 +274,22 @@ fun main(args: Array<String>) = runBlocking {
         check(catalog.resolve(station.key).url.toString()==url)
         check(fetch.calls.count { it==site.entry }==1)
     }
+    run {
+        val stream = catalog.resolve(catalog.stations(Site.PATRONSPOR).single().key)
+        check(stream.referer.toString() == "https://p.example/")
+        check(stream.headers["Origin"] == "https://p.example" && stream.headers["Sec-Fetch-Mode"] == "cors")
+        check(stream.headers.keys.containsAll(listOf("User-Agent", "Accept-Language")))
+    }
     val key=catalog.stations(Site.ARDASPOR).single().key
     clock=601_000_000_000L
     fetch.domain="new.example"
     check(catalog.station(key)?.page?.host==fetch.domain)
+    // The landing domain changes: the new one is read from the entry page again.
+    fetch.patron="p2.example"
+    check(catalog.station("$CATALOG/PATRONSPOR/tv")?.origin?.host==fetch.patron)
     check(catalog.station("https://other.invalid/ARDASPOR/one")==null)
     check(runCatching { SelcukConfig.bases(byteArrayOf(10,127)) }.exceptionOrNull() is IOException)
-    println("PASS: three categories, TV-only, HLS, failover, TTL, invalid config")
+    println("PASS: four categories, TV-only, HLS, failover, TTL, invalid config")
     val fixture = args.indexOf("--fixtures")
     if (fixture >= 0) {
         val root = File(args[fixture+1])
@@ -267,6 +333,7 @@ fun main(args: Array<String>) = runBlocking {
         println("PASS: connection failure retried with split TLS")
     }
     if (args.contains("--live-inat")) liveInat()
+    if (args.contains("--live-patron")) livePatron()
     if (args.contains("--live-kool")) {
         val live = Catalog(Web())
         val channels = live.stations(Site.KOOL)
