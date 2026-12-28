@@ -15,6 +15,8 @@ import okio.ByteString.Companion.encodeUtf8
 private class Fixture : Fetch {
     var domain = "a.example"
     var patron = "p.example"
+    var mahsun = "m.example"
+    var brokenProgram = false
     val calls = mutableListOf<String>()
     override fun get(url: HttpUrl, referer: HttpUrl?): Page {
         calls += url.toString()
@@ -22,7 +24,7 @@ private class Fixture : Fetch {
         when (url.toString()) {
             Site.SELCUKSPORT.entry -> return html("""<a href="https://ad.example"><img alt="Diğer Giriş"></a><a href="https://s.example"><img alt="Site Giriş"></a>""")
             Site.ARDASPOR.entry -> return html("""<a href="https://$domain/"><span>ArdaSpor Canlı Maç Girişi</span> GÜNCEL</a>""")
-            Site.MAHSUNSPORTS.entry -> return html("""<a href="/#sports">Canlı Maç Girişi</a><a href="https://m.example">CANLI MAÇ GİRİŞİ</a>""")
+            Site.MAHSUNSPORTS.entry -> return html("""<a href="/#sports">Canlı Maç Girişi</a><a href="https://$mahsun">CANLI MAÇ GİRİŞİ</a>""")
             Site.PATRONSPOR.entry -> return html("""<a href="https://ad.example/">Reklam</a><a href="https://$patron/" class="btn-gold"><span><i></i> Canlı Maç İzle</span></a>""")
         }
         if (url.encodedPath.endsWith(".m3u8")) {
@@ -34,12 +36,26 @@ private class Fixture : Fetch {
             "/" -> when (url.host) {
                 domain -> html("""<div data-category="Futbol"><a class="match-item" href="/bad">ignore</a></div><div data-category="TV"><a class="match-item" href="/watch/one" data-title="TV 1"></a></div>""")
                 "s.example" -> html("""<a href="#new">7/24 TV</a><div id="new"><a data-url="https://player.example/x?id=tv#abc"><div class="name">TV 1</div></a><a data-url="Undefined channel.">bad</a></div>""")
-                "m.example" -> html("""<script src="https://list.example/script8.js?v=3"></script>""")
+                mahsun -> html("""<div id="matchesContainer"></div><script src="/assets/program-5.js" defer></script>""")
                 patron -> html("""<button data-tab="matches"><span>MAÇLAR</span></button><button data-tab="live"><i></i><span>7/24</span></button>
                     <script>const endpoints = { matches: 'https://api.example/matches.php', live: 'https://api.example/live.php' };</script>""")
                 else -> error("unexpected site $url")
             }
-            "/script8.js" -> html("""const matches=[{title:'No',url:'/x?id=bad'}]; const channels = [{title:'TV 1',url:'/event.html?id=androstreamliveabc'}];""")
+            "/api/program" -> {
+                check(url.host == mahsun && url.queryParameter("lang") == "en")
+                check(referer.toString() == "https://$mahsun/")
+                if (brokenProgram) html("""{"__records":[]}""") else html("""{
+                    "__records":[{"title":"Match","url":"/event.html?id=match"}],
+                    "__channels":[
+                        {"title":" TV 1 ","url":"\/event.html?id=androstreamliveabc","available":true},
+                        {"title":"Offline","url":"/event.html?id=offline","available":false},
+                        {"title":"Wrong origin","url":"https://other.example/event.html?id=other"},
+                        {"title":"Wrong path","url":"/news?id=other"},
+                        {"title":"No ID","url":"/event.html"},
+                        {"title":null,"url":"/event.html?id=bad_title"}
+                    ]
+                }""")
+            }
             "/live.php" -> {
                 check(referer.toString() == "https://$patron/")
                 html("""[{"Mac":"TV 1","URL":"\/ch.html?id=tv"},{"Mac":"No ID","URL":"\/ch.html"},{"Mac":" ","URL":"\/ch.html?id=blank"},{"Mac":"No URL"}]""")
@@ -287,6 +303,14 @@ fun main(args: Array<String>) = runBlocking {
     // The landing domain changes: the new one is read from the entry page again.
     fetch.patron="p2.example"
     check(catalog.station("$CATALOG/PATRONSPOR/tv")?.origin?.host==fetch.patron)
+    fetch.mahsun = "m2.example"
+    val tvKey = "$CATALOG/MAHSUNSPORTS/androstreamliveabc"
+    val tv = catalog.station(tvKey)!!
+    check(tv.page.host == fetch.mahsun && tv.origin.host == fetch.mahsun)
+    fetch.brokenProgram = true
+    check(runCatching { catalog.station(tvKey, force = true) }.exceptionOrNull() is IOException)
+    clock += 601_000_000_000L
+    check(catalog.station(tvKey) == tv)
     check(catalog.station("https://other.invalid/ARDASPOR/one")==null)
     check(runCatching { SelcukConfig.bases(byteArrayOf(10,127)) }.exceptionOrNull() is IOException)
     println("PASS: four categories, TV-only, HLS, failover, TTL, invalid config")

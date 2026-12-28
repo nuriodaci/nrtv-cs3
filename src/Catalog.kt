@@ -118,10 +118,6 @@ object Patterns {
     val SPACE = Regex("\\s+")
     val ID = Regex("[a-zA-Z0-9_\\-]{1,128}")
     val NON_SLUG = Regex("[^a-z0-9]+")
-    val CHANNELS = Regex("""(?s)\bchannels\s*=\s*\[(.*?)\]""")
-    val OBJECT = Regex("""\{[^\{\}]*\}""")
-    val FIELD = Regex("""["']?(title|url)["']?\s*:\s*["']([^"']+)["']""")
-    val DATA_SCRIPT = Regex("""(?i)script\d*\.js""")
     val BASEURLS = Regex("""(?s)\bbaseurls\s*=\s*\[(.*?)\]""")
     val QUOTED_HTTPS = Regex("""["'](https://[^"']+)["']""")
     val SOURCE = Regex("""["']?source["']?\s*:\s*["'](https?://[^"']+)["']""")
@@ -132,8 +128,7 @@ object Patterns {
     val JS_URL = Regex("""\b(\w+)\s*:\s*["'](https://[^"'\s]+)["']""")
     /** The path appended to `base + id` in a player script, e.g. `+ '/mono.m3u8'`. */
     val STREAM_PATH = Regex("""\+\s*["'](/[^"'\s]*\.m3u8)["']""")
-    val all = listOf(SPACE, ID, NON_SLUG, CHANNELS, OBJECT, FIELD, DATA_SCRIPT, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4,
-        JS_URL, STREAM_PATH)
+    val all = listOf(SPACE, ID, NON_SLUG, BASEURLS, QUOTED_HTTPS, SOURCE, BASE64, M3U8, DOH_IPV4, JS_URL, STREAM_PATH)
 }
 
 fun fold(s: String) = s.lowercase(Locale.ROOT).replace("\u0307", "").replace('ı','i')
@@ -212,7 +207,7 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
                     Station(site, page.pathSegments.lastOrNull { it.isNotEmpty() } ?: return@mapNotNull null, title, page, origin)
                 }
             }
-            Site.MAHSUNSPORTS -> landingPage(site).let { mahsunList(it.doc(), it.url) }
+            Site.MAHSUNSPORTS -> mahsunList(landingPage(site).url)
             Site.PATRONSPOR -> patronList(landingPage(site))
         }
     }
@@ -255,27 +250,23 @@ class Catalog(private val web: Fetch, private val now: () -> Long = System::nano
         return Stream(url, ch.origin, Site.PATRONSPOR, headers)
     }
 
-    private fun mahsunList(doc: Document, home: HttpUrl): List<Station> {
-        val channels = Patterns.CHANNELS
-        val items = Patterns.OBJECT
-        val fields = Patterns.FIELD
-        for (tag in doc.select("script")) {
-            val src = tag.attr("src")
-            val js = if (src.isBlank()) tag.data() else {
-                val url = home.resolve(src) ?: continue
-                if (!url.encodedPath.substringAfterLast('/').matches(Patterns.DATA_SCRIPT)) continue
-                try { web.get(url, home.root()).text() } catch (_: IOException) { continue }
-            }
-            val array = channels.find(js)?.groupValues?.get(1) ?: continue
-            val rows = items.findAll(array).mapNotNull { item ->
-                val f = fields.findAll(item.value).associate { it.groupValues[1] to it.groupValues[2] }
-                val page = home.resolve(f["url"] ?: return@mapNotNull null) ?: return@mapNotNull null
-                val id = page.queryParameter("id") ?: return@mapNotNull null
-                Station(Site.MAHSUNSPORTS, id, f["title"] ?: return@mapNotNull null, page, home.root())
-            }.toList()
-            if (rows.isNotEmpty()) return rows
+    // The program API returns both match records and the separate 7/24 channel list.
+    private fun mahsunList(home: HttpUrl): List<Station> {
+        val origin = home.root()
+        val program = web.get(home.resolve("/api/program?lang=en")!!, home)
+        val rows = try { JSONObject(program.text()).getJSONArray("__channels") } catch (e: JSONException) {
+            throw IOException("MAHSUNSPORTS: geçersiz kanal listesi", e)
         }
-        return emptyList()
+        return (0 until rows.length()).mapNotNull { i ->
+            val row = rows.optJSONObject(i) ?: return@mapNotNull null
+            if (row.opt("available") == false) return@mapNotNull null
+            val title = row.opt("title") as? String ?: return@mapNotNull null
+            val link = row.opt("url") as? String ?: return@mapNotNull null
+            val page = home.resolve(link)?.takeIf { it.root() == origin && it.encodedPath == "/event.html" }
+                ?: return@mapNotNull null
+            val id = page.queryParameter("id") ?: return@mapNotNull null
+            Station(Site.MAHSUNSPORTS, id, title.trim(), page, origin)
+        }
     }
 
     suspend fun resolve(key: String): Stream = withContext(Dispatchers.IO) {
